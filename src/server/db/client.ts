@@ -8,17 +8,27 @@ const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
 };
 
+function getRuntimeDatabaseUrl(): string {
+  const connectionString = process.env.DATABASE_URL?.trim();
+  if (connectionString) return connectionString;
+
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("DATABASE_URL is required for the production runtime.");
+  }
+
+  return "postgresql://postgres:postgres@127.0.0.1:5433/adpilot";
+}
+
 function createPrismaClient(): PrismaClient {
-  const connectionString =
-    process.env.DATABASE_URL ||
-    "postgresql://postgres:postgres@127.0.0.1:5433/adpilot";
+  const connectionString = getRuntimeDatabaseUrl();
 
   const pool =
     globalForPrisma.prismaPool ??
     new Pool({
       connectionString,
       max: 15,
-      idleTimeoutMillis: 30_000
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 5_000
     });
 
   if (process.env.NODE_ENV !== "production") {

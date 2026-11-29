@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "next dev --hostname 0.0.0.0 --port 3000",
     "build": "node scripts/prisma-generate.mjs && next build",
+    "vercel:build": "node scripts/vercel-build.mjs",
     "start": "next start --hostname 0.0.0.0 --port 3000",
     "worker": "tsx src/worker/index.ts",
     "db:generate": "node scripts/prisma-generate.mjs",
     "db:migrate": "tsx scripts/migrate.ts",
+    "db:migrate:status": "tsx scripts/migrate.ts status",
     "db:seed": "tsx prisma/seed.ts",
     "db:dev-server": "tsx scripts/dev-postgres.ts",
     "typecheck": "tsc --noEmit",

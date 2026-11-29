@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { prisma } from "@/server/db/client";
 import { AppError } from "@/server/errors";
@@ -29,6 +30,33 @@ const ROLE_RANK: Record<OrgRole, number> = {
   ANALYST: 20,
   CLIENT_VIEWER: 10
 };
+
+function isUniqueConstraintViolation(error: unknown): boolean {
+  const visited = new Set<unknown>();
+  let current: unknown = error;
+
+  for (let depth = 0; depth < 6 && current && !visited.has(current); depth += 1) {
+    visited.add(current);
+    if (typeof current !== "object") break;
+
+    const record = current as Record<string, unknown>;
+    const meta =
+      typeof record.meta === "object" && record.meta !== null
+        ? (record.meta as Record<string, unknown>)
+        : null;
+    if (
+      record.code === "P2002" ||
+      record.code === "23505" ||
+      meta?.code === "23505"
+    ) {
+      return true;
+    }
+
+    current = record.cause;
+  }
+
+  return false;
+}
 
 export interface AuthSessionContext {
   user: {
@@ -212,12 +240,23 @@ export async function registerUser(params: {
   organization: { id: string; name: string; slug: string };
 }> {
   const email = params.email.trim().toLowerCase();
-  if (params.password.length < 8) {
+  const fullName = params.fullName.trim();
+  if (params.password.length < 8 || params.password.length > 128) {
     throw new AppError(
       400,
       "WEAK_PASSWORD",
-      "Password must be at least 8 characters long"
+      "Password must be between 8 and 128 characters long"
     );
+  }
+  if (fullName.length < 2 || fullName.length > 100) {
+    throw new AppError(
+      400,
+      "INVALID_FULL_NAME",
+      "Full name must be between 2 and 100 characters long"
+    );
+  }
+  if (email.length > 254) {
+    throw new AppError(400, "INVALID_EMAIL", "Enter a valid email address");
   }
 
   const existing = await prisma.user.findUnique({ where: { email } });
@@ -236,10 +275,10 @@ export async function registerUser(params: {
 
   const passwordHash = hashPassword(params.password);
   const orgName =
-    params.organizationName?.trim() || `${params.fullName.trim()}'s Workspace`;
-  const uniqueSuffix = Math.random().toString(36).slice(2, 7);
+    params.organizationName?.trim() || `${fullName}'s Workspace`;
+  const uniqueSuffix = randomBytes(5).toString("hex");
   const orgSlug = `${slugify(orgName)}-${uniqueSuffix}`;
-  const timezone = params.timezone || "UTC";
+  const timezone = params.timezone?.trim() || "UTC";
 
   const rawSessionToken = generateOpaqueToken(32);
   const tokenHash = hashToken(rawSessionToken);
@@ -248,24 +287,45 @@ export async function registerUser(params: {
   );
   const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
-  // First user on an empty system becomes SUPER_ADMIN automatically if none exists
-  const existingAdminCount = await prisma.user.count({
-    where: { systemRole: "SUPER_ADMIN" }
-  });
-  const systemRole = existingAdminCount === 0 ? "SUPER_ADMIN" : "USER";
-
   const created = await prisma.$transaction(async (tx) => {
-    const user = await tx.user.create({
-      data: {
-        email,
-        passwordHash,
-        fullName: params.fullName.trim(),
-        timezone,
-        systemRole,
-        emailVerifiedAt: new Date(),
-        lastLoginAt: new Date()
-      }
+    let existingAdminCount = await tx.user.count({
+      where: { systemRole: "SUPER_ADMIN" }
     });
+
+    if (existingAdminCount === 0) {
+      // Serialize only first-admin bootstrapping, so parallel signups cannot
+      // both receive SUPER_ADMIN. PostgreSQL releases this lock at transaction end.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(1094996041, 1)`;
+      existingAdminCount = await tx.user.count({
+        where: { systemRole: "SUPER_ADMIN" }
+      });
+    }
+
+    const systemRole = existingAdminCount === 0 ? "SUPER_ADMIN" : "USER";
+    const user = await tx.user
+      .create({
+        data: {
+          email,
+          passwordHash,
+          fullName,
+          timezone,
+          systemRole,
+          emailVerifiedAt: new Date(),
+          lastLoginAt: new Date()
+        }
+      })
+      .catch((error: unknown) => {
+        // The preflight lookup gives a friendly response in the common case;
+        // this handles the concurrent-request race at the database constraint.
+        if (isUniqueConstraintViolation(error)) {
+          throw new AppError(
+            409,
+            "EMAIL_ALREADY_EXISTS",
+            "An account with this email address already exists"
+          );
+        }
+        throw error;
+      });
 
     const organization = await tx.organization.create({
       data: {

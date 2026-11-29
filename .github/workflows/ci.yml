@@ -59,9 +59,10 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
-      - name: Apply PostgreSQL migrations & seed
+      - name: Apply PostgreSQL migrations, verify status & seed
         run: |
           npm run db:migrate
+          npm run db:migrate:status
           npm run db:seed
 
       - name: Production Next.js build

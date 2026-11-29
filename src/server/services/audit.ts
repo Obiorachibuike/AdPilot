@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/server/db/client";
 import type { Prisma } from "@prisma/client";
 
@@ -40,7 +41,35 @@ export async function recordAuditLog(params: RecordAuditParams): Promise<void> {
           | undefined
       }
     });
-  } catch (err) {
-    console.error("[AdPilot AuditLog] Failed to persist audit entry:", err);
+  } catch (error) {
+    const referenceId = randomUUID();
+    const record =
+      typeof error === "object" && error !== null
+        ? (error as Record<string, unknown>)
+        : null;
+    const rawCode = typeof record?.code === "string" ? record.code : undefined;
+    const errorType =
+      typeof record?.name === "string" &&
+      /^[A-Za-z0-9_.$]{1,80}$/.test(record.name)
+        ? record.name
+        : "UnknownError";
+
+    console.error(
+      JSON.stringify({
+        level: "error",
+        code: "AUDIT_LOG_PERSISTENCE_ERROR",
+        referenceId,
+        requestId: null,
+        correlationId: referenceId,
+        timestamp: new Date().toISOString(),
+        operation: "audit.persist",
+        technical: {
+          errorType,
+          ...(rawCode && /^(P\d{4}|[0-9A-Z]{5})$/.test(rawCode)
+            ? { databaseCode: rawCode }
+            : {})
+        }
+      })
+    );
   }
 }
