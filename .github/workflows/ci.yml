@@ -1,0 +1,79 @@
+name: AdPilot CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Typecheck, Lint, Build & Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: adpilot
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://postgres:password@127.0.0.1:5433/adpilot
+      DIRECT_DATABASE_URL: postgresql://postgres:password@127.0.0.1:5433/adpilot
+      APP_URL: http://127.0.0.1:3000
+      SESSION_SECRET: ci-session-secret-minimum-32-characters-long-2026
+      ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      ENABLE_SANDBOX_PROVIDERS: "true"
+      PAYSTACK_WEBHOOK_SECRET: whsec_ci_paystack_secret
+      STRIPE_WEBHOOK_SECRET: whsec_ci_stripe_secret
+      FLUTTERWAVE_WEBHOOK_HASH: whsec_ci_flutterwave_hash
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npm run db:generate
+
+      - name: Run TypeScript strict typecheck
+        run: npm run typecheck
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Apply PostgreSQL migrations & seed
+        run: |
+          npm run db:migrate
+          npm run db:seed
+
+      - name: Production Next.js build
+        run: npm run build
+
+      - name: Run Unit & Critical Integration Test Suite
+        run: |
+          nohup npm run start > /tmp/next-ci.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/api/health > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          npm run test:unit

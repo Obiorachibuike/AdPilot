@@ -1,0 +1,63 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import {
+  ORG_COOKIE_NAME,
+  registerUser,
+  SESSION_COOKIE_NAME
+} from "@/server/auth/session";
+import { handleApiError } from "@/server/errors";
+import { enforceRateLimit } from "@/server/security/rate-limit";
+import { verifyCsrfOrigin } from "@/server/security/sanitize";
+
+const RegisterSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(8).max(128),
+  fullName: z.string().min(2).max(100),
+  organizationName: z.string().max(100).optional(),
+  timezone: z.string().max(64).optional()
+});
+
+export async function POST(req: Request) {
+  try {
+    verifyCsrfOrigin(req);
+    const ip =
+      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    enforceRateLimit(`register:${ip}`, 15, 60_000);
+
+    const body = RegisterSchema.parse(await req.json());
+    const result = await registerUser({
+      ...body,
+      ipAddress: ip,
+      userAgent: req.headers.get("user-agent") || undefined
+    });
+
+    const isHttps = req.headers.get("x-forwarded-proto") === "https";
+    const res = NextResponse.json(
+      {
+        user: result.user,
+        organization: result.organization,
+        sessionToken: result.rawSessionToken
+      },
+      { status: 201 }
+    );
+
+    res.cookies.set(SESSION_COOKIE_NAME, result.rawSessionToken, {
+      httpOnly: true,
+      secure: isHttps,
+      sameSite: isHttps ? "none" : "lax",
+      path: "/",
+      maxAge: 14 * 24 * 60 * 60
+    });
+    res.cookies.set(ORG_COOKIE_NAME, result.organization.id, {
+      httpOnly: false,
+      secure: isHttps,
+      sameSite: isHttps ? "none" : "lax",
+      path: "/",
+      maxAge: 14 * 24 * 60 * 60
+    });
+
+    return res;
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
