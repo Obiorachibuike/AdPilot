@@ -1,0 +1,93 @@
+import "@/server/env";
+import { PgBoss } from "pg-boss";
+
+export const ADPILOT_QUEUES = [
+  "ai-generation",
+  "creative-generation",
+  "media-processing",
+  "content-adaptation",
+  "content-publishing",
+  "scheduled-publishing",
+  "campaign-validation",
+  "campaign-publishing",
+  "campaign-monitoring",
+  "analytics-sync",
+  "optimization",
+  "billing",
+  "notifications",
+  "maintenance"
+] as const;
+
+export type AdPilotQueueName = (typeof ADPILOT_QUEUES)[number];
+
+const globalBoss = globalThis as unknown as {
+  pgBossInstance?: PgBoss;
+  pgBossStarted?: Promise<PgBoss>;
+};
+
+export async function getPgBoss(): Promise<PgBoss> {
+  if (globalBoss.pgBossStarted) {
+    return globalBoss.pgBossStarted;
+  }
+
+  const connectionString =
+    process.env.DATABASE_URL ||
+    "postgresql://postgres:postgres@127.0.0.1:5433/adpilot";
+
+  globalBoss.pgBossStarted = (async () => {
+    const boss = new PgBoss({
+      connectionString,
+      schema: "pgboss"
+    });
+    boss.on("error", (err) => {
+      console.error("[AdPilot pg-boss Error]", err);
+    });
+    await boss.start();
+
+    for (const queueName of ADPILOT_QUEUES) {
+      const dlqName = `${queueName}-dlq`;
+      await boss.createQueue(dlqName).catch(() => {});
+      await boss
+        .createQueue(queueName, {
+          retryLimit: 3,
+          retryDelay: 5,
+          retryBackoff: true,
+          deadLetter: dlqName
+        })
+        .catch(() => {});
+    }
+
+    globalBoss.pgBossInstance = boss;
+    return boss;
+  })();
+
+  return globalBoss.pgBossStarted;
+}
+
+export async function enqueuePersistentJob<T extends object>(params: {
+  queue: AdPilotQueueName;
+  payload: T;
+  singletonKey?: string;
+  startAfter?: Date;
+}): Promise<string | null> {
+  const boss = await getPgBoss();
+  if (params.startAfter) {
+    return boss.sendAfter(
+      params.queue,
+      params.payload,
+      {
+        singletonKey: params.singletonKey,
+        retryLimit: 3,
+        retryDelay: 5,
+        retryBackoff: true
+      },
+      params.startAfter
+    );
+  }
+  return boss.send(params.queue, params.payload, {
+    singletonKey: params.singletonKey,
+    retryLimit: 3,
+    retryDelay: 5,
+    retryBackoff: true
+  });
+}

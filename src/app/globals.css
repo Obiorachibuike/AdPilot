@@ -1,0 +1,49 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 210 20% 98%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --muted: 214 32% 94%;
+    --muted-foreground: 215 16% 42%;
+    --border: 214 24% 88%;
+    --accent: 160 84% 39%;
+    --accent-foreground: 164 86% 10%;
+  }
+
+  .dark {
+    --background: 220 26% 5%;
+    --foreground: 210 25% 96%;
+    --card: 220 24% 8%;
+    --card-foreground: 210 25% 96%;
+    --muted: 218 22% 13%;
+    --muted-foreground: 215 16% 62%;
+    --border: 218 20% 16%;
+    --accent: 160 84% 39%;
+    --accent-foreground: 166 90% 8%;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased selection:bg-emerald-500/25 selection:text-emerald-200;
+  }
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.38);
+}

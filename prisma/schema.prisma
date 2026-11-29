@@ -1,0 +1,1339 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id                  String               @id @default(cuid())
+  email               String               @unique
+  passwordHash        String
+  fullName            String
+  avatarUrl           String?
+  timezone            String               @default("UTC")
+  systemRole          String               @default("USER") // USER | SUPER_ADMIN
+  isActive            Boolean              @default(true)
+  emailVerifiedAt     DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  sessions            UserSession[]
+  memberships         OrganizationMember[]
+  createdAds          Advertisement[]      @relation("AdvertisementCreator")
+  createdPosts        ContentPost[]        @relation("ContentPostCreator")
+  createdCampaigns    Campaign[]           @relation("CampaignCreator")
+  finalConfirmedCamps Campaign[]           @relation("CampaignFinalConfirmer")
+  uploadedMedia       MediaAsset[]
+  approvalRequests    ApprovalRequest[]    @relation("ApprovalRequester")
+  assignedApprovals   ApprovalRequest[]    @relation("ApprovalAssignee")
+  decidedApprovals    ApprovalRequest[]    @relation("ApprovalDecider")
+  approvalEvents      ApprovalEvent[]
+  schedules           PublishingSchedule[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]
+  usageRecords        UsageRecord[]
+
+  @@index([systemRole])
+}
+
+model UserSession {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  ipAddress String?
+  userAgent String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model Organization {
+  id                        String                       @id @default(cuid())
+  name                      String
+  slug                      String                       @unique
+  timezone                  String                       @default("UTC")
+  currency                  String                       @default("USD")
+  requireApprovalForOrganic Boolean                      @default(true)
+  requireApprovalForPaid    Boolean                      @default(true)
+  maxDailyBudget            Decimal                      @default(5000.0000) @db.Decimal(18, 4)
+  maxCampaignBudget         Decimal                      @default(50000.0000) @db.Decimal(18, 4)
+  emergencyStopActive       Boolean                      @default(false)
+  metadata                  Json?
+  createdAt                 DateTime                     @default(now())
+  updatedAt                 DateTime                     @updatedAt
+  members                   OrganizationMember[]
+  workspaces                Workspace[]
+  clients                   Client[]
+  brands                    Brand[]
+  brandAssets               BrandAsset[]
+  socialConnections         SocialConnection[]
+  socialAccounts            SocialAccount[]
+  advertisingAccounts       AdvertisingAccount[]
+  platformPermissions       PlatformPermission[]
+  campaigns                 Campaign[]
+  campaignPlatforms         CampaignPlatform[]
+  campaignAudiences         CampaignAudience[]
+  campaignBudgets           CampaignBudget[]
+  adGroups                  AdGroup[]
+  advertisements            Advertisement[]
+  adCreatives               AdCreative[]
+  creativeGenerations       CreativeGeneration[]
+  creativeVersions          CreativeVersion[]
+  contentPosts              ContentPost[]
+  contentPostPlatforms      ContentPostPlatform[]
+  mediaAssets               MediaAsset[]
+  publishingJobs            PublishingJob[]
+  publishingResults         PublishingResult[]
+  publishingSchedules       PublishingSchedule[]
+  approvalRequests          ApprovalRequest[]
+  approvalEvents            ApprovalEvent[]
+  platformPostReferences    PlatformPostReference[]
+  platformCampaignRefs      PlatformCampaignReference[]
+  performanceMetrics        PerformanceMetric[]
+  attributionEvents         AttributionEvent[]
+  optimizationRecs          OptimizationRecommendation[]
+  optimizationExperiments   OptimizationExperiment[]
+  trackingIntegrations      TrackingIntegration[]
+  subscription              Subscription?
+  usageRecords              UsageRecord[]
+  invoices                  Invoice[]
+  paymentTransactions       PaymentTransaction[]
+  notifications             Notification[]
+  auditLogs                 AuditLog[]
+  apiUsageLogs              APIUsageLog[]
+}
+
+model OrganizationMember {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  role           String       @default("EDITOR") // OWNER | ADMIN | APPROVER | EDITOR | ANALYST | CLIENT_VIEWER
+  status         String       @default("ACTIVE") // ACTIVE | INVITED | SUSPENDED
+  invitedEmail   String?
+  permissions    Json?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@index([organizationId, role])
+}
+
+model Workspace {
+  id                  String               @id @default(cuid())
+  organizationId      String
+  clientId            String?
+  name                String
+  slug                String
+  description         String?
+  timezone            String               @default("UTC")
+  isDefault           Boolean              @default(false)
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  organization        Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client              Client?              @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  brands              Brand[]
+  socialConnections   SocialConnection[]
+  advertisingAccounts AdvertisingAccount[]
+  campaigns           Campaign[]
+  advertisements      Advertisement[]
+  contentPosts        ContentPost[]
+  mediaAssets         MediaAsset[]
+  approvalRequests    ApprovalRequest[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId])
+}
+
+model Client {
+  id                  String               @id @default(cuid())
+  organizationId      String
+  name                String
+  slug                String
+  contactName         String?
+  contactEmail        String?
+  website             String?
+  industry            String?
+  inviteToken         String?              @unique
+  status              String               @default("ACTIVE") // ACTIVE | INVITED | ARCHIVED
+  approvalPolicy      Json?
+  notes               String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  organization        Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspaces          Workspace[]
+  brands              Brand[]
+  socialConnections   SocialConnection[]
+  socialAccounts      SocialAccount[]
+  advertisingAccounts AdvertisingAccount[]
+  campaigns           Campaign[]
+  advertisements      Advertisement[]
+  contentPosts        ContentPost[]
+  mediaAssets         MediaAsset[]
+  approvalRequests    ApprovalRequest[]
+  performanceMetrics  PerformanceMetric[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId, status])
+}
+
+model Brand {
+  id                  String               @id @default(cuid())
+  organizationId      String
+  workspaceId         String?
+  clientId            String?
+  name                String
+  website             String?
+  description         String?
+  industry            String?
+  logoUrl             String?
+  primaryColor        String               @default("#10B981")
+  secondaryColor      String               @default("#0F172A")
+  accentColor         String               @default("#34D399")
+  typography          Json?
+  guidelines          String?
+  writingTone         String               @default("Clear, trustworthy, customer-focused")
+  targetAudience      String?
+  contactEmail        String?
+  contactPhone        String?
+  metadata            Json?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  organization        Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace           Workspace?           @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  client              Client?              @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  assets              BrandAsset[]
+  socialAccounts      SocialAccount[]
+  advertisingAccounts AdvertisingAccount[]
+  campaigns           Campaign[]
+  advertisements      Advertisement[]
+  adCreatives         AdCreative[]
+  creativeGenerations CreativeGeneration[]
+  contentPosts        ContentPost[]
+  mediaAssets         MediaAsset[]
+  trackingIntegrations TrackingIntegration[]
+
+  @@index([organizationId])
+  @@index([organizationId, clientId])
+}
+
+model BrandAsset {
+  id             String       @id @default(cuid())
+  organizationId String
+  brandId        String
+  mediaAssetId   String?
+  name           String
+  assetType      String       // LOGO | PRODUCT_IMAGE | GUIDELINE | FONT | VIDEO
+  url            String
+  metadata       Json?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  brand          Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  mediaAsset     MediaAsset?  @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+
+  @@index([brandId])
+  @@index([organizationId])
+}
+
+model SocialConnection {
+  id                    String               @id @default(cuid())
+  organizationId        String
+  workspaceId           String?
+  clientId              String?
+  provider              String
+  status                String               @default("CONNECTED") // CONNECTED | EXPIRED | REVOKED | ERROR
+  encryptedAccessToken  String
+  encryptedRefreshToken String?
+  tokenExpiresAt        DateTime?
+  scopes                String[]
+  oauthState            String?
+  pkceVerifierHash      String?
+  isSandbox             Boolean              @default(false)
+  externalUserId        String?
+  externalUserName      String?
+  metadata              Json?
+  revokedAt             DateTime?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  organization          Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace             Workspace?           @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  client                Client?              @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  accounts              SocialAccount[]
+  permissions           PlatformPermission[]
+
+  @@index([organizationId, provider, status])
+}
+
+model SocialAccount {
+  id                    String                  @id @default(cuid())
+  organizationId        String
+  socialConnectionId    String
+  clientId              String?
+  brandId               String?
+  provider              String
+  externalAccountId     String
+  accountName           String
+  handle                String?
+  accountType           String                  @default("BUSINESS")
+  avatarUrl             String?
+  isSelected            Boolean                 @default(true)
+  capabilities          Json?
+  metadata              Json?
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
+  organization          Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  socialConnection      SocialConnection        @relation(fields: [socialConnectionId], references: [id], onDelete: Cascade)
+  client                Client?                 @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  brand                 Brand?                  @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  contentPostPlatforms  ContentPostPlatform[]
+  platformPostRefs      PlatformPostReference[]
+
+  @@unique([organizationId, provider, externalAccountId])
+  @@index([organizationId, provider])
+}
+
+model AdvertisingAccount {
+  id                    String                      @id @default(cuid())
+  organizationId        String
+  workspaceId           String?
+  clientId              String?
+  brandId               String?
+  provider              String
+  externalAccountId     String
+  accountName           String
+  currency              String                      @default("USD")
+  timezone              String                      @default("UTC")
+  status                String                      @default("ACTIVE") // ACTIVE | PAUSED | REVOKED | PENDING_CREDENTIALS
+  encryptedAccessToken  String
+  encryptedRefreshToken String?
+  tokenExpiresAt        DateTime?
+  dailySpendLimit       Decimal?                    @db.Decimal(18, 4)
+  isSandbox             Boolean                     @default(false)
+  capabilities          Json?
+  metadata              Json?
+  createdAt             DateTime                    @default(now())
+  updatedAt             DateTime                    @updatedAt
+  organization          Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace             Workspace?                  @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  client                Client?                     @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  brand                 Brand?                      @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  permissions           PlatformPermission[]
+  campaignPlatforms     CampaignPlatform[]
+  platformCampaignRefs  PlatformCampaignReference[]
+
+  @@unique([organizationId, provider, externalAccountId])
+  @@index([organizationId, provider, status])
+}
+
+model PlatformPermission {
+  id                   String              @id @default(cuid())
+  organizationId       String
+  socialConnectionId   String?
+  advertisingAccountId String?
+  provider             String
+  scope                String
+  granted              Boolean             @default(true)
+  verifiedAt           DateTime            @default(now())
+  details              Json?
+  createdAt            DateTime            @default(now())
+  organization         Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  socialConnection     SocialConnection?   @relation(fields: [socialConnectionId], references: [id], onDelete: Cascade)
+  advertisingAccount   AdvertisingAccount? @relation(fields: [advertisingAccountId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, provider])
+}
+
+model Campaign {
+  id                      String                       @id @default(cuid())
+  organizationId          String
+  workspaceId             String?
+  clientId                String?
+  brandId                 String?
+  createdById             String
+  name                    String
+  objective               String                       // AWARENESS | TRAFFIC | ENGAGEMENT | LEADS | SALES | APP_INSTALLS | VIDEO_VIEWS | MESSAGES | CONVERSIONS
+  status                  String                       @default("DRAFT")
+  currency                String                       @default("USD")
+  startDate               DateTime?
+  endDate                 DateTime?
+  biddingStrategy         String                       @default("LOWEST_COST")
+  bidAmount               Decimal?                     @db.Decimal(18, 4)
+  contentHash             String
+  approvedContentHash     String?
+  finalConfirmedAt        DateTime?
+  finalConfirmedById      String?
+  finalConfirmationHash   String?
+  emergencyPausedAt       DateTime?
+  emergencyPauseReason    String?
+  metadata                Json?
+  createdAt               DateTime                     @default(now())
+  updatedAt               DateTime                     @updatedAt
+  organization            Organization                 @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace               Workspace?                   @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  client                  Client?                      @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  brand                   Brand?                       @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  createdBy               User                         @relation("CampaignCreator", fields: [createdById], references: [id])
+  finalConfirmedBy        User?                        @relation("CampaignFinalConfirmer", fields: [finalConfirmedById], references: [id])
+  platforms               CampaignPlatform[]
+  audiences               CampaignAudience[]
+  budgets                 CampaignBudget[]
+  adGroups                AdGroup[]
+  advertisements          Advertisement[]
+  publishingJobs          PublishingJob[]
+  approvalRequests        ApprovalRequest[]
+  platformCampaignRefs    PlatformCampaignReference[]
+  performanceMetrics      PerformanceMetric[]
+  attributionEvents       AttributionEvent[]
+  optimizationRecs        OptimizationRecommendation[]
+  optimizationExperiments OptimizationExperiment[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, clientId])
+}
+
+model CampaignPlatform {
+  id                   String                     @id @default(cuid())
+  organizationId       String
+  campaignId           String
+  advertisingAccountId String
+  provider             String
+  status               String                     @default("DRAFT") // DRAFT | VALIDATED | PUBLISHING | ACTIVE | PAUSED | FAILED
+  placements           String[]
+  platformConfig       Json?
+  validationErrors     Json?
+  lastError            String?
+  publishedAt          DateTime?
+  createdAt            DateTime                   @default(now())
+  updatedAt            DateTime                   @updatedAt
+  organization         Organization               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaign             Campaign                   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  advertisingAccount   AdvertisingAccount         @relation(fields: [advertisingAccountId], references: [id], onDelete: Cascade)
+  adGroups             AdGroup[]
+  publishingResults    PublishingResult[]
+  platformCampaignRef  PlatformCampaignReference?
+
+  @@unique([campaignId, advertisingAccountId])
+  @@index([organizationId, provider])
+}
+
+model CampaignAudience {
+  id              String       @id @default(cuid())
+  organizationId  String
+  campaignId      String
+  name            String
+  locations       Json
+  ageMin          Int          @default(18)
+  ageMax          Int          @default(65)
+  genders         String[]
+  languages       String[]
+  interests       String[]
+  behaviors       String[]
+  customAudiences Json?
+  exclusions      Json?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaign        Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId])
+}
+
+model CampaignBudget {
+  id             String       @id @default(cuid())
+  organizationId String
+  campaignId     String
+  budgetType     String       @default("DAILY") // DAILY | LIFETIME
+  amount         Decimal      @db.Decimal(18, 4)
+  currency       String       @default("USD")
+  spentAmount    Decimal      @default(0.0000) @db.Decimal(18, 4)
+  pacingStrategy String       @default("STANDARD")
+  capAmount      Decimal?     @db.Decimal(18, 4)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaign       Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId])
+}
+
+model AdGroup {
+  id                 String            @id @default(cuid())
+  organizationId     String
+  campaignId         String
+  campaignPlatformId String?
+  name               String
+  status             String            @default("DRAFT")
+  optimizationGoal   String            @default("CONVERSIONS")
+  billingEvent       String            @default("IMPRESSIONS")
+  bidAmount          Decimal?          @db.Decimal(18, 4)
+  placements         String[]
+  scheduleStart      DateTime?
+  scheduleEnd        DateTime?
+  targetingOverride  Json?
+  externalAdGroupId  String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  organization       Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaign           Campaign          @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  campaignPlatform   CampaignPlatform? @relation(fields: [campaignPlatformId], references: [id], onDelete: SetNull)
+  advertisements     Advertisement[]
+
+  @@index([campaignId])
+}
+
+model Advertisement {
+  id                  String               @id @default(cuid())
+  organizationId      String
+  workspaceId         String?
+  clientId            String?
+  brandId             String?
+  campaignId          String?
+  adGroupId           String?
+  createdById         String
+  title               String
+  sourceType          String               @default("AI_GENERATED") // AI_GENERATED | UPLOADED_EXISTING | HYBRID
+  category            String               @default("PRODUCT")
+  objective           String               @default("SALES")
+  status              String               @default("DRAFT")
+  originalHeadline    String?
+  originalPrimaryText String?
+  originalDescription String?
+  originalCta         String?
+  originalHashtags    String[]
+  headline            String
+  primaryText         String
+  description         String?
+  cta                 String               @default("Learn More")
+  hashtags            String[]
+  hooks               String[]
+  landingPageUrl      String?
+  tone                String?
+  language            String               @default("en")
+  targetAudience      String?
+  contentHash         String
+  approvedContentHash String?
+  platformVariations  Json?
+  videoScript         Json?
+  storyboard          Json?
+  metadata            Json?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  organization        Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace           Workspace?           @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  client              Client?              @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  brand               Brand?               @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  campaign            Campaign?            @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  adGroup             AdGroup?             @relation(fields: [adGroupId], references: [id], onDelete: SetNull)
+  createdBy           User                 @relation("AdvertisementCreator", fields: [createdById], references: [id])
+  creatives           AdCreative[]
+  generations         CreativeGeneration[]
+  versions            CreativeVersion[]
+  contentPosts        ContentPost[]
+  approvalRequests    ApprovalRequest[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, sourceType])
+}
+
+model AdCreative {
+  id                 String              @id @default(cuid())
+  organizationId     String
+  advertisementId    String?
+  brandId            String?
+  mediaAssetId       String?
+  name               String
+  creativeType       String              @default("IMAGE") // IMAGE | VIDEO | CAROUSEL | STORY | REEL | BANNER
+  format             String              @default("SQUARE")
+  aspectRatio        String              @default("1:1")
+  width              Int?
+  height             Int?
+  durationSeconds    Float?
+  headline           String?
+  bodyCopy           String?
+  cta                String?
+  landingUrl         String?
+  overlayConfig      Json?
+  templateKey        String?
+  externalCreativeId String?
+  metadata           Json?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  advertisement      Advertisement?      @relation(fields: [advertisementId], references: [id], onDelete: SetNull)
+  brand              Brand?              @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  mediaAsset         MediaAsset?         @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+  versions           CreativeVersion[]
+  performanceMetrics PerformanceMetric[]
+
+  @@index([organizationId])
+  @@index([advertisementId])
+}
+
+model CreativeGeneration {
+  id              String         @id @default(cuid())
+  organizationId  String
+  advertisementId String?
+  brandId         String?
+  aiProviderId    String?
+  aiModelId       String?
+  createdById     String?
+  promptInput     Json
+  outputPayload   Json
+  generationType  String         // AD_COPY | IMAGE_CONCEPT | IMAGE_RENDER | VIDEO_SCRIPT | STORYBOARD | ADAPTATION | ASSISTANT
+  variationsCount Int            @default(1)
+  tokensUsed      Int            @default(0)
+  estimatedCost   Decimal        @default(0.000000) @db.Decimal(18, 6)
+  status          String         @default("COMPLETED")
+  createdAt       DateTime       @default(now())
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  advertisement   Advertisement? @relation(fields: [advertisementId], references: [id], onDelete: SetNull)
+  brand           Brand?         @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  aiProvider      AIProvider?    @relation(fields: [aiProviderId], references: [id], onDelete: SetNull)
+  aiModel         AIModel?       @relation(fields: [aiModelId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, generationType])
+}
+
+model CreativeVersion {
+  id              String         @id @default(cuid())
+  organizationId  String
+  advertisementId String?
+  contentPostId   String?
+  adCreativeId    String?
+  versionNumber   Int
+  versionType     String         // ORIGINAL | MANUAL_EDIT | AI_ENHANCED | PLATFORM_ADAPTED
+  platform        String?
+  headline        String?
+  caption         String?
+  description     String?
+  cta             String?
+  hashtags        String[]
+  mediaAssetId    String?
+  dimensions      Json?
+  accepted        Boolean        @default(false)
+  createdById     String?
+  snapshot        Json
+  createdAt       DateTime       @default(now())
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  advertisement   Advertisement? @relation(fields: [advertisementId], references: [id], onDelete: Cascade)
+  contentPost     ContentPost?   @relation(fields: [contentPostId], references: [id], onDelete: Cascade)
+  adCreative      AdCreative?    @relation(fields: [adCreativeId], references: [id], onDelete: SetNull)
+  mediaAsset      MediaAsset?    @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+
+  @@index([advertisementId, versionNumber])
+  @@index([contentPostId, versionNumber])
+}
+
+model ContentPost {
+  id                  String                       @id @default(cuid())
+  organizationId      String
+  workspaceId         String?
+  clientId            String?
+  brandId             String?
+  advertisementId     String?
+  createdById         String
+  title               String
+  sourceType          String                       @default("UPLOADED_EXISTING") // UPLOADED_EXISTING | AI_GENERATED | STUDIO_CREATED
+  status              String                       @default("DRAFT") // DRAFT | PENDING_APPROVAL | APPROVED | REJECTED | SCHEDULED | PUBLISHING | PUBLISHED | PARTIALLY_PUBLISHED | FAILED
+  originalCaption     String
+  originalHeadline    String?
+  caption             String
+  headline            String?
+  description         String?
+  cta                 String?
+  hashtags            String[]
+  landingPageUrl      String?
+  mediaAssetIds       String[]
+  contentHash         String
+  approvedContentHash String?
+  aiUsed              Boolean                      @default(false)
+  metadata            Json?
+  publishedAt         DateTime?
+  createdAt           DateTime                     @default(now())
+  updatedAt           DateTime                     @updatedAt
+  organization        Organization                 @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace           Workspace?                   @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  client              Client?                      @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  brand               Brand?                       @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  advertisement       Advertisement?               @relation(fields: [advertisementId], references: [id], onDelete: SetNull)
+  createdBy           User                         @relation("ContentPostCreator", fields: [createdById], references: [id])
+  platforms           ContentPostPlatform[]
+  versions            CreativeVersion[]
+  publishingJobs      PublishingJob[]
+  publishingResults   PublishingResult[]
+  schedules           PublishingSchedule[]
+  approvalRequests    ApprovalRequest[]
+  platformPostRefs    PlatformPostReference[]
+  performanceMetrics  PerformanceMetric[]
+  attributionEvents   AttributionEvent[]
+  optimizationRecs    OptimizationRecommendation[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, clientId])
+}
+
+model ContentPostPlatform {
+  id                  String                 @id @default(cuid())
+  organizationId      String
+  contentPostId       String
+  socialAccountId     String
+  provider            String
+  format              String                 @default("FEED_POST")
+  adaptedCaption      String
+  adaptedHeadline     String?
+  adaptedHashtags     String[]
+  adaptedMediaAssetId String?
+  aspectRatio         String?
+  status              String                 @default("PENDING") // PENDING | VALIDATED | SCHEDULED | PUBLISHING | PUBLISHED | FAILED | SKIPPED
+  validationWarnings  Json?
+  errorMessage        String?
+  publishedAt         DateTime?
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+  organization        Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contentPost         ContentPost            @relation(fields: [contentPostId], references: [id], onDelete: Cascade)
+  socialAccount       SocialAccount          @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  adaptedMediaAsset   MediaAsset?            @relation("AdaptedPlatformMedia", fields: [adaptedMediaAssetId], references: [id], onDelete: SetNull)
+  publishingResults   PublishingResult[]
+  platformPostRef     PlatformPostReference?
+
+  @@unique([contentPostId, socialAccountId])
+  @@index([organizationId, status])
+}
+
+model MediaAsset {
+  id                  String                @id @default(cuid())
+  organizationId      String
+  workspaceId         String?
+  clientId            String?
+  brandId             String?
+  uploadedById        String?
+  parentAssetId       String?
+  fileName            String
+  originalFileName    String
+  mimeType            String
+  mediaType           String                // IMAGE | VIDEO
+  extension           String
+  sizeBytes           Int
+  width               Int?
+  height              Int?
+  durationSeconds     Float?
+  aspectRatio         String?
+  storageDriver       String                @default("local")
+  storageKey          String
+  url                 String
+  thumbnailUrl        String?
+  checksumSha256      String
+  isOriginal          Boolean               @default(true)
+  variantLabel        String?
+  processingStatus    String                @default("READY")
+  metadata            Json?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace           Workspace?            @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  client              Client?               @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  brand               Brand?                @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  uploadedBy          User?                 @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  parentAsset         MediaAsset?           @relation("MediaDerivedVariants", fields: [parentAssetId], references: [id], onDelete: SetNull)
+  derivedVariants     MediaAsset[]          @relation("MediaDerivedVariants")
+  brandAssets         BrandAsset[]
+  adCreatives         AdCreative[]
+  creativeVersions    CreativeVersion[]
+  adaptedPlatformUses ContentPostPlatform[] @relation("AdaptedPlatformMedia")
+
+  @@index([organizationId, mediaType])
+  @@index([parentAssetId])
+}
+
+model PublishingJob {
+  id             String             @id @default(cuid())
+  organizationId String
+  contentPostId  String?
+  campaignId     String?
+  queueName      String
+  pgBossJobId    String?
+  idempotencyKey String             @unique
+  status         String             @default("QUEUED") // QUEUED | RUNNING | COMPLETED | PARTIAL_FAILURE | FAILED | CANCELLED | DEAD_LETTER
+  attempts       Int                @default(0)
+  maxAttempts    Int                @default(3)
+  progress       Int                @default(0)
+  payload        Json
+  resultSummary  Json?
+  lastError      String?
+  scheduledFor   DateTime?
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contentPost    ContentPost?       @relation(fields: [contentPostId], references: [id], onDelete: Cascade)
+  campaign       Campaign?          @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  results        PublishingResult[]
+
+  @@index([organizationId, status])
+  @@index([queueName, status])
+}
+
+model PublishingResult {
+  id                    String               @id @default(cuid())
+  organizationId        String
+  publishingJobId       String
+  contentPostId         String?
+  contentPostPlatformId String?
+  campaignPlatformId    String?
+  provider              String
+  accountId             String
+  status                String               // SUCCESS | FAILED | SKIPPED_ALREADY_PUBLISHED
+  externalId            String?
+  externalUrl           String?
+  requestSnapshot       Json?
+  responseSnapshot      Json?
+  errorCode             String?
+  errorMessage          String?
+  executedAt            DateTime             @default(now())
+  createdAt             DateTime             @default(now())
+  organization          Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  publishingJob         PublishingJob        @relation(fields: [publishingJobId], references: [id], onDelete: Cascade)
+  contentPost           ContentPost?         @relation(fields: [contentPostId], references: [id], onDelete: Cascade)
+  contentPostPlatform   ContentPostPlatform? @relation(fields: [contentPostPlatformId], references: [id], onDelete: SetNull)
+  campaignPlatform      CampaignPlatform?    @relation(fields: [campaignPlatformId], references: [id], onDelete: SetNull)
+
+  @@index([publishingJobId])
+  @@index([contentPostId, status])
+}
+
+model PublishingSchedule {
+  id             String       @id @default(cuid())
+  organizationId String
+  contentPostId  String
+  scheduledById  String
+  scheduledAt    DateTime     // Stored strictly in UTC
+  timezone       String       @default("UTC")
+  recurrenceRule String?
+  status         String       @default("ACTIVE") // ACTIVE | EXECUTING | COMPLETED | CANCELLED | FAILED
+  pgBossJobId    String?
+  executedAt     DateTime?
+  cancelledAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contentPost    ContentPost  @relation(fields: [contentPostId], references: [id], onDelete: Cascade)
+  scheduledBy    User         @relation(fields: [scheduledById], references: [id])
+
+  @@index([status, scheduledAt])
+  @@index([organizationId, scheduledAt])
+}
+
+model ApprovalRequest {
+  id                 String          @id @default(cuid())
+  organizationId     String
+  workspaceId        String?
+  clientId           String?
+  targetType         String          // CONTENT_POST | ADVERTISEMENT | CAMPAIGN
+  contentPostId      String?
+  advertisementId    String?
+  campaignId         String?
+  requestedById      String
+  assignedApproverId String?
+  status             String          @default("PENDING") // PENDING | APPROVED | REJECTED | REVISION_REQUESTED | SUPERSEDED
+  stepNumber         Int             @default(1)
+  totalSteps         Int             @default(1)
+  contentHash        String
+  snapshotJson       Json
+  notes              String?
+  decidedById        String?
+  decidedAt          DateTime?
+  invalidatedAt      DateTime?
+  invalidationReason String?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  organization       Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace          Workspace?      @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  client             Client?         @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  contentPost        ContentPost?    @relation(fields: [contentPostId], references: [id], onDelete: Cascade)
+  advertisement      Advertisement?  @relation(fields: [advertisementId], references: [id], onDelete: Cascade)
+  campaign           Campaign?       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  requestedBy        User            @relation("ApprovalRequester", fields: [requestedById], references: [id])
+  assignedApprover   User?           @relation("ApprovalAssignee", fields: [assignedApproverId], references: [id])
+  decidedBy          User?           @relation("ApprovalDecider", fields: [decidedById], references: [id])
+  events             ApprovalEvent[]
+
+  @@index([organizationId, status])
+  @@index([contentPostId, status])
+  @@index([campaignId, status])
+}
+
+model ApprovalEvent {
+  id                String          @id @default(cuid())
+  organizationId    String
+  approvalRequestId String
+  actorId           String?
+  action            String          // SUBMITTED | APPROVED | REJECTED | REVISION_REQUESTED | INVALIDATED_BY_EDIT | FINAL_CAMPAIGN_CONFIRMED
+  contentHash       String
+  comment           String?
+  metadata          Json?
+  createdAt         DateTime        @default(now())
+  organization      Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  approvalRequest   ApprovalRequest @relation(fields: [approvalRequestId], references: [id], onDelete: Cascade)
+  actor             User?           @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([approvalRequestId])
+  @@index([organizationId, createdAt])
+}
+
+model PlatformPostReference {
+  id                    String              @id @default(cuid())
+  organizationId        String
+  contentPostId         String
+  contentPostPlatformId String              @unique
+  socialAccountId       String
+  provider              String
+  externalPostId        String
+  externalUrl           String?
+  platformStatus        String              @default("PUBLISHED")
+  publishedAt           DateTime            @default(now())
+  deletedAt             DateTime?
+  rawMetadata           Json?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  organization          Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contentPost           ContentPost         @relation(fields: [contentPostId], references: [id], onDelete: Cascade)
+  contentPostPlatform   ContentPostPlatform @relation(fields: [contentPostPlatformId], references: [id], onDelete: Cascade)
+  socialAccount         SocialAccount       @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, externalPostId])
+  @@index([organizationId, provider])
+}
+
+model PlatformCampaignReference {
+  id                   String             @id @default(cuid())
+  organizationId       String
+  campaignId           String
+  campaignPlatformId   String             @unique
+  advertisingAccountId String
+  provider             String
+  externalCampaignId   String
+  externalAdGroupIds   String[]
+  externalAdIds        String[]
+  platformStatus       String             @default("ACTIVE")
+  activatedAt          DateTime           @default(now())
+  pausedAt             DateTime?
+  rawMetadata          Json?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  organization         Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaign             Campaign           @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  campaignPlatform     CampaignPlatform   @relation(fields: [campaignPlatformId], references: [id], onDelete: Cascade)
+  advertisingAccount   AdvertisingAccount @relation(fields: [advertisingAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, externalCampaignId])
+  @@index([organizationId, provider])
+}
+
+model PerformanceMetric {
+  id               String        @id @default(cuid())
+  organizationId   String
+  clientId         String?
+  channelType      String        // ORGANIC | PAID
+  sourceTruth      String        @default("PLATFORM_REPORTED") // PLATFORM_REPORTED | VERIFIED_ATTRIBUTION
+  provider         String
+  metricDate       DateTime
+  contentPostId    String?
+  campaignId       String?
+  adCreativeId     String?
+  impressions      Int           @default(0)
+  reach            Int           @default(0)
+  engagements      Int           @default(0)
+  likes            Int           @default(0)
+  comments         Int           @default(0)
+  shares           Int           @default(0)
+  videoViews       Int           @default(0)
+  watchTimeSeconds Int?
+  followerGrowth   Int?
+  linkClicks       Int?
+  clicks           Int           @default(0)
+  spend            Decimal       @default(0.0000) @db.Decimal(18, 4)
+  conversions      Int           @default(0)
+  leads            Int           @default(0)
+  purchases        Int           @default(0)
+  revenue          Decimal       @default(0.0000) @db.Decimal(18, 4)
+  ctr              Decimal?      @db.Decimal(10, 4)
+  cpc              Decimal?      @db.Decimal(18, 4)
+  cpm              Decimal?      @db.Decimal(18, 4)
+  cpa              Decimal?      @db.Decimal(18, 4)
+  roas             Decimal?      @db.Decimal(10, 4)
+  frequency        Decimal?      @db.Decimal(10, 4)
+  rawMetrics       Json?
+  createdAt        DateTime      @default(now())
+  organization     Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client           Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  contentPost      ContentPost?  @relation(fields: [contentPostId], references: [id], onDelete: SetNull)
+  campaign         Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  adCreative       AdCreative?   @relation(fields: [adCreativeId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, channelType, metricDate])
+  @@index([campaignId])
+  @@index([contentPostId])
+}
+
+model AttributionEvent {
+  id                    String               @id @default(cuid())
+  organizationId        String
+  trackingIntegrationId String?
+  campaignId            String?
+  contentPostId         String?
+  eventName             String               // PAGE_VIEW | LEAD | SIGNUP | ADD_TO_CART | PURCHASE
+  eventId               String               @unique
+  sourcePlatform        String?
+  utmSource             String?
+  utmMedium             String?
+  utmCampaign           String?
+  utmContent            String?
+  value                 Decimal              @default(0.0000) @db.Decimal(18, 4)
+  currency              String               @default("USD")
+  verified              Boolean              @default(true)
+  occurredAt            DateTime             @default(now())
+  metadata              Json?
+  createdAt             DateTime             @default(now())
+  organization          Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  trackingIntegration   TrackingIntegration? @relation(fields: [trackingIntegrationId], references: [id], onDelete: SetNull)
+  campaign              Campaign?            @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  contentPost           ContentPost?         @relation(fields: [contentPostId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, occurredAt])
+}
+
+model OptimizationRecommendation {
+  id               String                   @id @default(cuid())
+  organizationId   String
+  campaignId       String?
+  contentPostId    String?
+  scope            String                   // PAID_CAMPAIGN | ORGANIC_PUBLISHING
+  category         String
+  title            String
+  summary          String
+  supportingData   Json
+  suggestedAction  Json
+  impactScore      Int                      @default(75)
+  requiresApproval Boolean                  @default(true)
+  status           String                   @default("OPEN") // OPEN | APPROVED | APPLIED | DISMISSED
+  approvedById     String?
+  approvedAt       DateTime?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+  organization     Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaign         Campaign?                @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contentPost      ContentPost?             @relation(fields: [contentPostId], references: [id], onDelete: Cascade)
+  experiments      OptimizationExperiment[]
+
+  @@index([organizationId, scope, status])
+}
+
+model OptimizationExperiment {
+  id               String                      @id @default(cuid())
+  organizationId   String
+  recommendationId String?
+  campaignId       String?
+  name             String
+  hypothesis       String
+  variantAConfig   Json
+  variantBConfig   Json
+  status           String                      @default("DRAFT") // DRAFT | RUNNING | COMPLETED | CANCELLED
+  winnerVariant    String?
+  results          Json?
+  startedAt        DateTime?
+  endedAt          DateTime?
+  createdAt        DateTime                    @default(now())
+  updatedAt        DateTime                    @updatedAt
+  organization     Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  recommendation   OptimizationRecommendation? @relation(fields: [recommendationId], references: [id], onDelete: SetNull)
+  campaign         Campaign?                   @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+}
+
+model TrackingIntegration {
+  id              String             @id @default(cuid())
+  organizationId  String
+  brandId         String?
+  name            String
+  integrationType String             // META_PIXEL | TIKTOK_PIXEL | GOOGLE_TAG | LINKEDIN_INSIGHT | SERVER_WEBHOOK | ADPILOT_PIXEL
+  pixelId         String?
+  encryptedSecret String?
+  status          String             @default("ACTIVE")
+  verifiedAt      DateTime?
+  config          Json?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  brand           Brand?             @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  events          AttributionEvent[]
+
+  @@index([organizationId])
+}
+
+model Plan {
+  id                  String         @id @default(cuid())
+  code                String         @unique // FREE | STARTER | PROFESSIONAL | AGENCY | ENTERPRISE
+  name                String
+  description         String
+  monthlyPriceUsd     Decimal        @db.Decimal(18, 2)
+  annualPriceUsd      Decimal        @db.Decimal(18, 2)
+  monthlyPriceNgn     Decimal        @db.Decimal(18, 2)
+  annualPriceNgn      Decimal        @db.Decimal(18, 2)
+  aiCreditsMonthly    Int
+  maxSocialAccounts   Int
+  maxAdAccounts       Int
+  maxWorkspaces       Int
+  maxTeamMembers      Int
+  storageLimitMb      Int
+  videoMinutesMonthly Int
+  allowPaidCampaigns  Boolean        @default(false)
+  allowAgencyClients  Boolean        @default(false)
+  trialDays           Int            @default(0)
+  isActive            Boolean        @default(true)
+  features            Json
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  subscriptions       Subscription[]
+}
+
+model Subscription {
+  id                      String        @id @default(cuid())
+  organizationId          String        @unique
+  planId                  String
+  billingInterval         String        @default("MONTHLY") // MONTHLY | ANNUAL
+  status                  String        @default("ACTIVE") // TRIALING | ACTIVE | PAST_DUE | CANCELLED
+  paymentProvider         String        @default("NONE") // STRIPE | PAYSTACK | FLUTTERWAVE | NONE
+  externalCustomerId      String?
+  externalSubscriptionId  String?
+  aiCreditsBalance        Int           @default(50)
+  aiCreditsUsedThisPeriod Int           @default(0)
+  storageBytesUsed        BigInt        @default(0)
+  videoSecondsUsed        Int           @default(0)
+  trialEndsAt             DateTime?
+  currentPeriodStart      DateTime      @default(now())
+  currentPeriodEnd        DateTime
+  cancelAtPeriodEnd       Boolean       @default(false)
+  failedPaymentCount      Int           @default(0)
+  lastPaymentError        String?
+  createdAt               DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
+  organization            Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan                    Plan          @relation(fields: [planId], references: [id])
+  usageRecords            UsageRecord[]
+  invoices                Invoice[]
+}
+
+model UsageRecord {
+  id             String        @id @default(cuid())
+  organizationId String
+  subscriptionId String?
+  userId         String?
+  category       String        // AI_GENERATION | IMAGE_RENDER | VIDEO_PROCESSING | STORAGE | ORGANIC_PUBLISH | PAID_CAMPAIGN_SYNC
+  quantity       Int           @default(1)
+  unit           String        @default("count")
+  creditsCharged Int           @default(0)
+  unitCostUsd    Decimal       @default(0.000000) @db.Decimal(18, 6)
+  metadata       Json?
+  recordedAt     DateTime      @default(now())
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, category, recordedAt])
+}
+
+model Invoice {
+  id                String               @id @default(cuid())
+  organizationId    String
+  subscriptionId    String?
+  invoiceNumber     String               @unique
+  amount            Decimal              @db.Decimal(18, 2)
+  currency          String               @default("USD")
+  status            String               @default("PAID") // DRAFT | OPEN | PAID | VOID | FAILED
+  billingReason     String               @default("SUBSCRIPTION") // SUBSCRIPTION | CREDIT_TOPUP | PLAN_UPGRADE
+  provider          String               @default("STRIPE")
+  externalInvoiceId String?
+  dueDate           DateTime
+  paidAt            DateTime?
+  lineItems         Json
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  organization      Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscription      Subscription?        @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  transactions      PaymentTransaction[]
+
+  @@index([organizationId, status])
+}
+
+model PaymentTransaction {
+  id                    String       @id @default(cuid())
+  organizationId        String
+  invoiceId             String?
+  provider              String       // STRIPE | PAYSTACK | FLUTTERWAVE
+  reference             String       @unique
+  externalTransactionId String?
+  amount                Decimal      @db.Decimal(18, 2)
+  currency              String       @default("USD")
+  purpose               String       @default("SUBSCRIPTION") // SUBSCRIPTION | TOPUP
+  creditsAdded          Int          @default(0)
+  status                String       @default("PENDING") // PENDING | SUCCEEDED | FAILED | REFUNDED
+  failureReason         String?
+  rawResponse           Json?
+  verifiedAt            DateTime?
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  organization          Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invoice               Invoice?     @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+}
+
+model Notification {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String?
+  type           String
+  channel        String       @default("IN_APP") // IN_APP | EMAIL | WHATSAPP
+  title          String
+  message        String
+  actionUrl      String?
+  isRead         Boolean      @default(false)
+  deliveryStatus String       @default("DELIVERED")
+  readAt         DateTime?
+  metadata       Json?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, isRead, createdAt])
+  @@index([userId, isRead])
+}
+
+model WebhookEvent {
+  id              String    @id @default(cuid())
+  provider        String
+  externalEventId String
+  eventType       String
+  signatureValid  Boolean
+  status          String    @default("PROCESSED") // PROCESSED | REJECTED | FAILED | DUPLICATE
+  payload         Json
+  errorMessage    String?
+  processedAt     DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@unique([provider, externalEventId])
+  @@index([provider, status])
+}
+
+model AuditLog {
+  id             String        @id @default(cuid())
+  organizationId String?
+  actorUserId    String?
+  actorEmail     String?
+  action         String
+  entityType     String
+  entityId       String?
+  ipAddress      String?
+  userAgent      String?
+  severity       String        @default("INFO") // INFO | WARN | CRITICAL
+  beforeState    Json?
+  afterState     Json?
+  metadata       Json?
+  createdAt      DateTime      @default(now())
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  actorUser      User?         @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([action, createdAt])
+}
+
+model APIUsageLog {
+  id               String        @id @default(cuid())
+  organizationId   String?
+  aiProviderId     String?
+  aiModelId        String?
+  service          String        // AI | SOCIAL_API | ADS_API | MEDIA | PAYMENT
+  operation        String
+  promptTokens     Int           @default(0)
+  completionTokens Int           @default(0)
+  latencyMs        Int           @default(0)
+  costUsd          Decimal       @default(0.000000) @db.Decimal(18, 6)
+  success          Boolean       @default(true)
+  errorCode        String?
+  createdAt        DateTime      @default(now())
+  organization     Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  aiProvider       AIProvider?   @relation(fields: [aiProviderId], references: [id], onDelete: SetNull)
+  aiModel          AIModel?      @relation(fields: [aiModelId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, service, createdAt])
+}
+
+model AIProvider {
+  id                   String               @id @default(cuid())
+  slug                 String               @unique
+  name                 String
+  providerType         String               // AGNES | OPENAI | HUGGINGFACE | OPENAI_COMPATIBLE
+  baseUrl              String
+  encryptedApiKey      String?
+  isEnabled            Boolean              @default(true)
+  isPrimary            Boolean              @default(false)
+  priority             Int                  @default(100)
+  fallbackProviderSlug String?
+  capabilities         String[]
+  healthStatus         String               @default("UNCONFIGURED") // HEALTHY | UNCONFIGURED | DEGRADED
+  lastTestedAt         DateTime?
+  config               Json?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  models               AIModel[]
+  generations          CreativeGeneration[]
+  apiUsageLogs         APIUsageLog[]
+
+  @@index([isEnabled, priority])
+}
+
+model AIModel {
+  id              String               @id @default(cuid())
+  providerId      String
+  modelIdentifier String
+  displayName     String
+  capabilities    String[]
+  isDefault       Boolean              @default(false)
+  isEnabled       Boolean              @default(true)
+  priority        Int                  @default(100)
+  inputCostPer1k  Decimal              @default(0.001000) @db.Decimal(18, 6)
+  outputCostPer1k Decimal              @default(0.003000) @db.Decimal(18, 6)
+  maxTokens       Int                  @default(4096)
+  fallbackModelId String?
+  config          Json?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  provider        AIProvider           @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  generations     CreativeGeneration[]
+  apiUsageLogs    APIUsageLog[]
+
+  @@unique([providerId, modelIdentifier])
+  @@index([isEnabled, priority])
+}
+
+model SystemSetting {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       Json
+  category    String   @default("GENERAL")
+  description String?
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
