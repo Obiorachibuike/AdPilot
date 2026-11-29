@@ -107,11 +107,13 @@ npm run worker
 ## Testing & Verification Commands
 
 ```bash
-npm run typecheck    # TypeScript strict check (tsc --noEmit)
-npm run lint         # ESLint 9 check across src, scripts, prisma
-npm run test:unit    # Vitest unit + all 10 Critical Integration tests
-npm run test:e2e     # Playwright headless Chromium end-to-end tests
-npm run build        # Production Prisma generate + Next.js build
+npm run typecheck       # TypeScript strict check (tsc --noEmit)
+npm run lint            # ESLint 9 check across src, scripts, prisma
+npm run test:unit       # Vitest unit + critical integration tests
+npm run test:e2e        # Playwright headless Chromium end-to-end tests
+npm run db:migrate:status # Inspect the current migration state
+npm run build           # Local Prisma generate + Next.js build
+npm run vercel:build    # Vercel deployment build (Production applies migrations)
 ```
 
 ---

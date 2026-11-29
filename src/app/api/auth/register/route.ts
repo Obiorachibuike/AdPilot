@@ -10,11 +10,11 @@ import { enforceRateLimit } from "@/server/security/rate-limit";
 import { verifyCsrfOrigin } from "@/server/security/sanitize";
 
 const RegisterSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email().max(254),
   password: z.string().min(8).max(128),
-  fullName: z.string().min(2).max(100),
-  organizationName: z.string().max(100).optional(),
-  timezone: z.string().max(64).optional()
+  fullName: z.string().trim().min(2).max(100),
+  organizationName: z.string().trim().max(100).optional(),
+  timezone: z.string().trim().max(64).optional()
 });
 
 export async function POST(req: Request) {
@@ -31,7 +31,9 @@ export async function POST(req: Request) {
       userAgent: req.headers.get("user-agent") || undefined
     });
 
-    const isHttps = req.headers.get("x-forwarded-proto") === "https";
+    const isHttps =
+      process.env.NODE_ENV === "production" ||
+      req.headers.get("x-forwarded-proto") === "https";
     const res = NextResponse.json(
       {
         user: result.user,
@@ -58,6 +60,10 @@ export async function POST(req: Request) {
 
     return res;
   } catch (err) {
-    return handleApiError(err);
+    return handleApiError(err, {
+      request: req,
+      operation: "auth.register",
+      fallbackCode: "REGISTRATION_FAILED"
+    });
   }
 }

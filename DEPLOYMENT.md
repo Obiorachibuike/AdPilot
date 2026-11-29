@@ -11,32 +11,37 @@ AdPilot uses a clean two-runtime cloud topology backed by a single managed Postg
 
 ## 1. Managed PostgreSQL Setup
 
-1. Provision a PostgreSQL 15+ instance.
-2. Copy the connection string into `DATABASE_URL` (pooled or direct) and `DIRECT_DATABASE_URL` (direct connection for DDL migrations).
-3. Run schema migrations against the production database:
+1. Provision a PostgreSQL 15+ instance and enable automated backups before production schema changes.
+2. Configure `DATABASE_URL` as the runtime connection string. Set `DIRECT_DATABASE_URL` to a direct, non-pooled PostgreSQL URL for DDL migrations when the provider supplies one. Prisma also recognizes Vercel Postgres's `PRISMA_DATABASE_URL` and uses it for migrations when `DIRECT_DATABASE_URL` is not set; `DATABASE_URL` is the final fallback.
+3. The committed Prisma migration history is under `prisma/migrations/`. The initial migration creates the `public."User"` table, its unique email index, and the authentication relationships. It is additive; do not reset a production database or edit `_prisma_migrations` manually.
+4. For a controlled/manual deployment, inspect and apply migrations, then verify status and generate the matching client:
 
 ```bash
-DATABASE_URL="postgresql://..." npm run db:migrate
+npm run db:migrate:status
+npm run db:migrate
+npm run db:migrate:status
+npm run db:generate
 ```
 
-*(Standard Prisma migrations are stored in `prisma/migrations/20261129000000_init/migration.sql` and can also be applied with `npx prisma migrate deploy`.)*
+`npm run db:migrate` invokes Prisma's `migrate deploy`; it does not issue hand-written SQL, `db push`, or `migrate reset`.
 
 ---
 
 ## 2. Deploying Web & API to Vercel
 
 1. Import the GitHub repository (`Obiorachibuike/AdPilot`) in Vercel.
-2. Framework Preset: **Next.js** (`vercel.json` automatically configures `npm run build`).
-3. Configure required Environment Variables in Vercel Project Settings:
-   - `DATABASE_URL` — Managed PostgreSQL URL
-   - `APP_URL` — Public HTTPS URL (e.g. `https://adpilot.yourdomain.com`)
-   - `SESSION_SECRET` — Minimum 32-byte cryptographic random string (`openssl rand -hex 32`)
-   - `ENCRYPTION_KEY` — 64-hex-character (32-byte) AES-256-GCM master key (`openssl rand -hex 32`)
-   - `ENABLE_SANDBOX_PROVIDERS="false"` — Keep `"false"` in production so only live OAuth accounts execute
-   - `STORAGE_PROVIDER="cloudinary"` (or `"s3"`) + corresponding storage credentials from `.env.example`
-   - `AGNES_API_KEY` (or configure dynamically in `/admin` after deployment)
-   - `PAYSTACK_SECRET_KEY`, `PAYSTACK_WEBHOOK_SECRET`, `FLUTTERWAVE_SECRET_KEY`, `FLUTTERWAVE_WEBHOOK_HASH`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
-4. Deploy and verify `GET https://<your-domain>/api/health` returns `{"status":"ok","database":"connected"}`.
+2. Keep the **Next.js** framework preset. `vercel.json` runs `npm run vercel:build`, which applies committed migrations during a Production build, checks migration status, confirms `public."User"` exists through the runtime URL, generates Prisma Client, and then builds Next.js. Migration work happens once in the deployment build—not in each application instance. Prisma's PostgreSQL advisory lock serializes concurrent migration attempts targeting the same database.
+3. Configure and verify environment variables in Vercel Project Settings without printing their values:
+   - `DATABASE_URL` — the runtime PostgreSQL URL for that Vercel environment; required in Production.
+   - `DIRECT_DATABASE_URL` — optional direct migration URL. If omitted, the build uses `PRISMA_DATABASE_URL` (provided by some Vercel PostgreSQL integrations), then falls back to `DATABASE_URL`.
+   - `APP_URL` — public HTTPS URL.
+   - `SESSION_SECRET` — minimum 32-byte cryptographic random string (`openssl rand -hex 32`).
+   - `ENCRYPTION_KEY` — 64-hex-character (32-byte) AES-256-GCM master key (`openssl rand -hex 32`).
+   - `ENABLE_SANDBOX_PROVIDERS="false"` — keep `"false"` in Production so only live OAuth accounts execute.
+   - `STORAGE_PROVIDER="cloudinary"` (or `"s3"`) plus the corresponding storage credentials from `.env.example`.
+   - `AGNES_API_KEY` (or configure dynamically in `/admin` after deployment), plus any required payment and OAuth credentials.
+4. Set Production and Preview database variables to the intended database for each environment. Preview deployments must not share a writable production database. Preview migrations are skipped by default; set `VERCEL_MIGRATE_PREVIEW="true"` only after `DATABASE_URL` and the direct migration URL are configured for an isolated Preview database.
+5. Verify `GET https://<your-domain>/api/health` returns `{"status":"ok","database":"connected"}` and check Vercel build output for a successful `migrate deploy` and final `migrate status`. Migration failures stop the deployment and are logged as `DATABASE_MIGRATION_ERROR` with a reference ID.
 
 ---
 
@@ -65,7 +70,9 @@ Configure your payment provider dashboards to point to AdPilot's signature-verif
 
 - [ ] `ENCRYPTION_KEY` (64 hex chars) and `SESSION_SECRET` generated uniquely for production and backed up in a secret manager.
 - [ ] `ENABLE_SANDBOX_PROVIDERS` set to `"false"` in production environment variables.
-- [ ] PostgreSQL automated daily backups & SSL (`?sslmode=require`) enabled.
+- [ ] PostgreSQL automated daily backups & SSL (`?sslmode=require`) enabled; Production and Preview `DATABASE_URL` targets are verified and isolated.
+- [ ] A direct `DIRECT_DATABASE_URL` (or provider `PRISMA_DATABASE_URL`) targets the same database and `public` schema as the matching runtime URL.
+- [ ] Production deployment output shows Prisma migrations applied and `migrate status` up to date.
 - [ ] `STORAGE_PROVIDER` set to `"cloudinary"` or `"s3"` so uploaded media persists across stateless web & worker instances.
 - [ ] Dedicated worker (`npm run worker`) running with at least 1 replica and verified via `/admin` heartbeat.
 - [ ] Primary AI provider (`Agnes AI`) API key set via `/admin` (AES-256-GCM encrypted) and `Test Connection` shows `HEALTHY`.
