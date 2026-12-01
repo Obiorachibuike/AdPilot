@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { requireSuperAdmin } from "@/server/auth/session";
-import { AppError, handleApiError } from "@/server/errors";
+import { AppError, ErrorDiagnosticsStore, handleApiError } from "@/server/errors";
+import { validateEnvironment } from "@/server/env";
 import { ADPILOT_QUEUES } from "@/server/queue/boss";
 import { decryptSecret, encryptSecret } from "@/server/security/crypto";
 import { verifyCsrfOrigin } from "@/server/security/sanitize";
@@ -163,10 +164,16 @@ export async function GET(req: Request) {
         ...l,
         costUsd: Number(l.costUsd)
       })),
-      systemSettings
+      systemSettings,
+      diagnostics: {
+        recentErrors: ErrorDiagnosticsStore.getRecent(50),
+        errorSummary: ErrorDiagnosticsStore.getSummary(),
+        environment: validateEnvironment(),
+        failedJobsCount: publishingJobs.filter((j) => j.status === "FAILED").length
+      }
     });
   } catch (err) {
-    return handleApiError(err);
+    return handleApiError(err, { request: req, operation: "admin.dashboard" });
   }
 }
 

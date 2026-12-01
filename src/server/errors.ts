@@ -1,6 +1,30 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
+import {
+  ErrorCodeRegistry,
+  type ErrorCategory,
+  type ErrorSeverity
+} from "./errors/registry";
+import {
+  ErrorClassifier,
+  getErrorChain,
+  getErrorCodes
+} from "./errors/classifier";
+import {
+  StructuredLogger,
+  ErrorDiagnosticsStore,
+  redactSensitiveString
+} from "./errors/logger";
+
+export {
+  ErrorCodeRegistry,
+  ErrorClassifier,
+  StructuredLogger,
+  ErrorDiagnosticsStore,
+  redactSensitiveString
+};
+export type { ErrorCategory, ErrorSeverity };
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -8,190 +32,73 @@ export interface ApiErrorContext {
   request?: Request;
   operation?: string;
   fallbackCode?: string;
+  userId?: string;
+  workspaceId?: string;
+  jobId?: string;
+  provider?: string;
 }
 
-export class AppError extends Error {
+export interface ApplicationErrorOptions {
+  statusCode?: number;
+  code: string;
+  message?: string;
+  details?: unknown;
+  resolution?: string;
+  category?: ErrorCategory;
+  severity?: ErrorSeverity;
+  provider?: string;
+  cause?: unknown;
+}
+
+export class ApplicationError extends Error {
   public readonly statusCode: number;
   public readonly code: string;
   public readonly details?: unknown;
+  public readonly resolution?: string;
+  public readonly category: ErrorCategory;
+  public readonly severity: ErrorSeverity;
+  public readonly provider?: string;
+  public readonly timestamp: string;
 
   constructor(
-    statusCode: number,
-    code: string,
-    message: string,
+    statusCodeOrOptions: number | ApplicationErrorOptions,
+    code?: string,
+    message?: string,
     details?: unknown
   ) {
-    super(message);
-    this.name = "AppError";
-    this.statusCode = statusCode;
-    this.code = code;
-    this.details = details;
-  }
-}
-
-function asRecord(value: unknown): UnknownRecord | null {
-  return typeof value === "object" && value !== null
-    ? (value as UnknownRecord)
-    : null;
-}
-
-function getErrorChain(error: unknown): UnknownRecord[] {
-  const chain: UnknownRecord[] = [];
-  const visited = new Set<unknown>();
-  let current: unknown = error;
-
-  for (let depth = 0; depth < 6 && current && !visited.has(current); depth += 1) {
-    visited.add(current);
-    const record = asRecord(current);
-    if (!record) break;
-    chain.push(record);
-    current = record.cause;
-  }
-
-  return chain;
-}
-
-function getErrorCodes(chain: UnknownRecord[]): Set<string> {
-  const codes = new Set<string>();
-
-  for (const error of chain) {
-    if (typeof error.code === "string") codes.add(error.code.toUpperCase());
-
-    const meta = asRecord(error.meta);
-    if (typeof meta?.code === "string") codes.add(meta.code.toUpperCase());
-    if (typeof meta?.sqlState === "string") {
-      codes.add(meta.sqlState.toUpperCase());
+    if (typeof statusCodeOrOptions === "number") {
+      const resolvedCode = code ?? "INTERNAL_ERROR";
+      const reg = ErrorCodeRegistry[resolvedCode];
+      super(message ?? reg?.message ?? "An unexpected error occurred.");
+      this.name = "ApplicationError";
+      this.statusCode = statusCodeOrOptions;
+      this.code = resolvedCode;
+      this.details = details;
+      this.resolution = reg?.resolution;
+      this.category = reg?.category ?? "INTERNAL";
+      this.severity = reg?.severity ?? "medium";
+      this.timestamp = new Date().toISOString();
+    } else {
+      const opts = statusCodeOrOptions;
+      const reg = ErrorCodeRegistry[opts.code];
+      super(opts.message ?? reg?.message ?? "An unexpected error occurred.", {
+        cause: opts.cause
+      });
+      this.name = "ApplicationError";
+      this.statusCode = opts.statusCode ?? reg?.status ?? 500;
+      this.code = opts.code;
+      this.details = opts.details;
+      this.resolution = opts.resolution ?? reg?.resolution;
+      this.category = opts.category ?? reg?.category ?? "INTERNAL";
+      this.severity = opts.severity ?? reg?.severity ?? "medium";
+      this.provider = opts.provider;
+      this.timestamp = new Date().toISOString();
     }
   }
-
-  return codes;
 }
 
-function getErrorText(chain: UnknownRecord[]): string {
-  return chain
-    .flatMap((error) => {
-      const message = typeof error.message === "string" ? error.message : "";
-      const meta = asRecord(error.meta);
-      const metaMessage = typeof meta?.message === "string" ? meta.message : "";
-      return [message, metaMessage];
-    })
-    .filter(Boolean)
-    .join(" ");
-}
-
-function hasUserTableReference(chain: UnknownRecord[], errorText: string): boolean {
-  const userTableMetadata = chain.some((error) => {
-    const meta = asRecord(error.meta);
-    const modelName = typeof meta?.modelName === "string" ? meta.modelName : "";
-    const table = typeof meta?.table === "string" ? meta.table : "";
-    return (
-      modelName === "User" ||
-      /(?:^|[.\s"`])User(?:$|[\s"`])/i.test(table)
-    );
-  });
-
-  return (
-    userTableMetadata ||
-    /(?:table|relation)\s+[`"'(]*(?:public\.)?[`"']?User[`"']?(?:[`"')\s]|$)[^\n]*does not exist/i.test(
-      errorText
-    )
-  );
-}
-
-interface DatabaseFailure {
-  code: string;
-  status: number;
-  message: string;
-}
-
-function classifyDatabaseFailure(error: unknown): DatabaseFailure | null {
-  const chain = getErrorChain(error);
-  const codes = getErrorCodes(chain);
-  const errorText = getErrorText(chain);
-  const normalizedText = errorText.toLowerCase();
-
-  if (
-    codes.has("P3005") ||
-    codes.has("P3006") ||
-    codes.has("P3009") ||
-    codes.has("P3014") ||
-    codes.has("P3018") ||
-    codes.has("P3020") ||
-    codes.has("P3021")
-  ) {
-    return {
-      code: "DATABASE_MIGRATION_ERROR",
-      status: 503,
-      message:
-        "A required database update is incomplete. Please try again later."
-    };
-  }
-
-  if (
-    (codes.has("P2021") || codes.has("42P01")) &&
-    hasUserTableReference(chain, errorText)
-  ) {
-    return {
-      code: "USER_TABLE_NOT_FOUND",
-      status: 503,
-      message:
-        "Account access is temporarily unavailable while database setup is completed. Please try again shortly."
-    };
-  }
-
-  if (
-    codes.has("P2021") ||
-    codes.has("P2022") ||
-    codes.has("42P01") ||
-    codes.has("42703") ||
-    /(?:table|relation)\s+[`"'(]*(?:public\.)?[`"']?User[`"']?[^\n]*does not exist/i.test(
-      errorText
-    )
-  ) {
-    return {
-      code: "DATABASE_SCHEMA_ERROR",
-      status: 503,
-      message:
-        "The service is temporarily unavailable while a database update is completed. Please try again shortly."
-    };
-  }
-
-  const connectionCodes = [
-    "P1000",
-    "P1001",
-    "P1002",
-    "P1008",
-    "P1011",
-    "P1017",
-    "ECONNREFUSED",
-    "ECONNRESET",
-    "ETIMEDOUT",
-    "EHOSTUNREACH",
-    "ENOTFOUND",
-    "EAI_AGAIN"
-  ];
-  if (
-    connectionCodes.some((code) => codes.has(code)) ||
-    [...codes].some(
-      (code) => code.startsWith("08") || code.startsWith("28") || code === "57P01"
-    ) ||
-    [
-      "connect econnrefused",
-      "connection terminated unexpectedly",
-      "connection timeout",
-      "could not connect to server"
-    ].some((phrase) => normalizedText.includes(phrase))
-  ) {
-    return {
-      code: "DATABASE_CONNECTION_ERROR",
-      status: 503,
-      message:
-        "We are temporarily unable to reach the database. Please try again shortly."
-    };
-  }
-
-  return null;
-}
+// Backward-compatible alias
+export class AppError extends ApplicationError {}
 
 function getTraceIdentifiers(request?: Request): {
   requestId: string;
@@ -199,7 +106,9 @@ function getTraceIdentifiers(request?: Request): {
 } {
   const safeIdentifier = (value: string | null | undefined): string | null => {
     const candidate = value?.trim();
-    return candidate && candidate.length <= 128 && /^[A-Za-z0-9._:-]+$/.test(candidate)
+    return candidate &&
+      candidate.length <= 128 &&
+      /^[A-Za-z0-9._:-]+$/.test(candidate)
       ? candidate
       : null;
   };
@@ -238,22 +147,44 @@ function getSanitizedTechnicalDetails(error: unknown): UnknownRecord {
   };
 }
 
-function createErrorResponse(
+function getRequestMetadata(request?: Request): {
+  method?: string;
+  endpoint?: string;
+} {
+  if (!request) return {};
+  try {
+    const url = new URL(request.url);
+    return { method: request.method, endpoint: url.pathname };
+  } catch {
+    return { method: request.method };
+  }
+}
+
+export function createErrorResponse(
   status: number,
   code: string,
   message: string,
   details: unknown,
   requestId: string,
-  correlationId: string
+  correlationId: string,
+  options?: {
+    resolution?: string;
+    category?: ErrorCategory;
+  }
 ): NextResponse {
+  const reg = ErrorCodeRegistry[code];
   return NextResponse.json(
     {
+      success: false,
       error: {
         code,
         message,
         details,
+        resolution: options?.resolution ?? reg?.resolution ?? null,
+        category: options?.category ?? reg?.category ?? "INTERNAL",
         referenceId: requestId,
-        correlationId
+        correlationId,
+        timestamp: new Date().toISOString()
       }
     },
     {
@@ -271,15 +202,43 @@ export function handleApiError(
   context: ApiErrorContext = {}
 ): NextResponse {
   const { requestId, correlationId } = getTraceIdentifiers(context.request);
+  const { method, endpoint } = getRequestMetadata(context.request);
 
-  if (error instanceof AppError) {
+  if (error instanceof ApplicationError) {
+    if (error.statusCode >= 500 || error.severity === "high" || error.severity === "critical") {
+      StructuredLogger.logError({
+        level: "error",
+        code: error.code,
+        category: error.category,
+        severity: error.severity,
+        referenceId: requestId,
+        requestId,
+        correlationId,
+        operation: context.operation ?? "api.unknown",
+        statusCode: error.statusCode,
+        message: error.message,
+        method,
+        endpoint,
+        userId: context.userId,
+        workspaceId: context.workspaceId,
+        jobId: context.jobId,
+        provider: error.provider ?? context.provider,
+        technical: getSanitizedTechnicalDetails(error),
+        stack: error.stack
+      });
+    }
+
     return createErrorResponse(
       error.statusCode,
       error.code,
       error.message,
       error.details ?? null,
       requestId,
-      correlationId
+      correlationId,
+      {
+        resolution: error.resolution,
+        category: error.category
+      }
     );
   }
 
@@ -287,43 +246,67 @@ export function handleApiError(
     return createErrorResponse(
       400,
       "VALIDATION_ERROR",
-      "Invalid request payload",
+      ErrorCodeRegistry.VALIDATION_ERROR.message,
       error.flatten(),
       requestId,
-      correlationId
+      correlationId,
+      {
+        resolution: ErrorCodeRegistry.VALIDATION_ERROR.resolution,
+        category: "VALIDATION"
+      }
     );
   }
 
-  const databaseFailure = classifyDatabaseFailure(error);
+  const databaseFailure = ErrorClassifier.classifyDatabaseFailure(error);
+  const fallbackDef =
+    ErrorCodeRegistry[context.fallbackCode ?? ""] ??
+    ErrorCodeRegistry.INTERNAL_ERROR;
+
   const code =
     databaseFailure?.code ?? context.fallbackCode ?? "INTERNAL_ERROR";
+  const status = databaseFailure?.status ?? fallbackDef.status ?? 500;
+  const category = databaseFailure?.category ?? fallbackDef.category;
+  const severity = databaseFailure?.severity ?? fallbackDef.severity;
+  const resolution = databaseFailure?.resolution ?? fallbackDef.resolution;
   const message =
     databaseFailure?.message ??
     (code === "REGISTRATION_FAILED"
       ? "We could not complete registration. Please try again shortly."
       : code === "AUTHENTICATION_FAILED"
         ? "We could not complete sign-in. Please try again shortly."
-        : "An unexpected error occurred. Please try again shortly.");
+        : fallbackDef.message);
 
-  console.error(
-    JSON.stringify({
-      level: "error",
-      code,
-      referenceId: requestId,
-      requestId,
-      correlationId,
-      timestamp: new Date().toISOString(),
-      operation: context.operation ?? "api.unknown",
-      technical: getSanitizedTechnicalDetails(error)
-    })
-  );
+  StructuredLogger.logError({
+    level: "error",
+    code,
+    category,
+    severity,
+    referenceId: requestId,
+    requestId,
+    correlationId,
+    operation: context.operation ?? "api.unknown",
+    statusCode: status,
+    message,
+    method,
+    endpoint,
+    userId: context.userId,
+    workspaceId: context.workspaceId,
+    jobId: context.jobId,
+    provider: context.provider,
+    technical: getSanitizedTechnicalDetails(error),
+    stack: error instanceof Error ? error.stack : undefined
+  });
 
   return createErrorResponse(
-    databaseFailure?.status ?? 500,
+    status,
     code,
     message,
     null,
     requestId,
-    correlationId
+    correlationId,
+    {
+      resolution,
+      category
+    }
   );
 }
