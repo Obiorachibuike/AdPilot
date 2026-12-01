@@ -12,6 +12,7 @@ AdPilot is a production-grade AI-powered advertising creation, centralized multi
    - Generate grounded, truthful multi-variation ad packages (headlines, primary copy, descriptions, CTAs, opening hooks, hashtags, visual concepts, and multi-scene short-form video storyboards) from a product name, description, SSRF-protected website URL, promotional offer, or plain instruction across 14 advertising categories.
    - Orchestrated through **Agnes AI** as primary provider with dynamic admin-managed fallback routing to **OpenAI**, **Hugging Face**, or any OpenAI-compatible gateway. Never fabricates product claims, testimonials, or pricing.
 
+
 2. **Existing Ad Upload & Direct Publishing (`/dashboard/existing-ads`)**
    - Upload finished images (`JPG`, `JPEG`, `PNG`, `WebP`, `GIF`) and videos (`MP4`, `MOV`) verified via binary magic bytes and publish or schedule **without requiring AI generation**.
    - Optional non-destructive AI polish creates a separate `CreativeVersion` while keeping original uploaded assets and original copy untouched.
