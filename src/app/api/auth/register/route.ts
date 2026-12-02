@@ -5,7 +5,7 @@ import {
   registerUser,
   SESSION_COOKIE_NAME
 } from "@/server/auth/session";
-import { handleApiError } from "@/server/errors";
+import { ApplicationError, handleApiError } from "@/server/errors";
 import { enforceRateLimit } from "@/server/security/rate-limit";
 import { verifyCsrfOrigin } from "@/server/security/sanitize";
 
@@ -24,7 +24,17 @@ export async function POST(req: Request) {
       req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
     enforceRateLimit(`register:${ip}`, 15, 60_000);
 
-    const body = RegisterSchema.parse(await req.json());
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      throw new ApplicationError({
+        statusCode: 400,
+        code: "VALIDATION_ERROR",
+        message: "Invalid JSON request body."
+      });
+    }
+    const body = RegisterSchema.parse(rawBody);
     const result = await registerUser({
       ...body,
       ipAddress: ip,

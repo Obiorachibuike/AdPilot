@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Building2, Lock, Mail, User } from "lucide-react";
-import { apiFetch, setClientSessionToken } from "@/lib/api-client";
+import { apiFetch, formatFrontendError, setClientSessionToken } from "@/lib/api-client";
 import { useAppUi } from "@/components/providers/app-providers";
 
 export default function RegisterPage() {
@@ -42,10 +42,17 @@ export default function RegisterPage() {
       });
       router.push("/dashboard");
     } catch (err) {
+      const formatted = formatFrontendError(err);
+      const details = [
+        formatted.message,
+        formatted.resolution,
+        formatted.referenceId ? `Reference ID: ${formatted.referenceId}` : null
+      ]
+        .filter(Boolean)
+        .join(" ");
       toast({
         title: "Registration failed",
-        description:
-          err instanceof Error ? err.message : "Unable to create account",
+        description: details,
         variant: "error"
       });
     } finally {

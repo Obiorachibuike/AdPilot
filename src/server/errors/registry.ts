@@ -237,6 +237,22 @@ export const ErrorCodeRegistry: Record<string, ErrorCodeDefinition> = {
     message: "A password is required to continue.",
     resolution: "Enter your password and try again."
   },
+  PASSWORD_HASHING_FAILED: {
+    code: "PASSWORD_HASHING_FAILED",
+    status: 500,
+    category: "AUTH",
+    severity: "critical",
+    message: "We could not securely process your password. Please try again.",
+    resolution: "Retry registration. If the problem persists, contact support with the reference ID."
+  },
+  SESSION_CREATION_FAILED: {
+    code: "SESSION_CREATION_FAILED",
+    status: 500,
+    category: "AUTH",
+    severity: "high",
+    message: "Your account was created, but we could not start your session. Please sign in.",
+    resolution: "Try signing in on the login page."
+  },
   INVALID_CREDENTIALS: {
     code: "INVALID_CREDENTIALS",
     status: 401,
