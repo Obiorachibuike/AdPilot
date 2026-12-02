@@ -192,5 +192,43 @@ export const ErrorClassifier = {
     }
 
     return null;
+  },
+
+  classifyEnvironmentError(error: unknown): ClassifiedError | null {
+    const chain = getErrorChain(error);
+    const errorText = getErrorText(chain);
+    const normalized = errorText.toLowerCase();
+
+    if (
+      normalized.includes("database_url is required") ||
+      normalized.includes("missing database_url") ||
+      normalized.includes("database_url is not set")
+    ) {
+      return fromRegistry("DATABASE_URL_MISSING");
+    }
+
+    if (
+      normalized.includes("invalid database_url") ||
+      normalized.includes("database_url") && normalized.includes("invalid")
+    ) {
+      return fromRegistry("DATABASE_URL_INVALID");
+    }
+
+    if (
+      normalized.includes("auth_secret is required") ||
+      normalized.includes("missing auth_secret") ||
+      normalized.includes("auth_secret is not set")
+    ) {
+      return fromRegistry("AUTH_SECRET_MISSING");
+    }
+
+    if (
+      normalized.includes("auth_secret") &&
+      (normalized.includes("invalid") || normalized.includes("at least 32"))
+    ) {
+      return fromRegistry("AUTH_SECRET_INVALID");
+    }
+
+    return null;
   }
 };

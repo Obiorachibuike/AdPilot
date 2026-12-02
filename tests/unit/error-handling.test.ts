@@ -145,4 +145,26 @@ describe("Centralized Error Handling & Diagnostics", () => {
     expect(ErrorCodeRegistry.QUEUE_CONNECTION_FAILED.status).toBe(503);
     expect(ErrorCodeRegistry.AUTH_SECRET_MISSING.category).toBe("CONFIG");
   });
+
+  it("classifies missing/invalid DATABASE_URL and AUTH_SECRET explicitly", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const dbMissingRes = handleApiError(
+      new Error("DATABASE_URL is required for the production runtime.")
+    );
+    const dbMissingBody = (await dbMissingRes.json()) as {
+      error: { code: string; message: string };
+    };
+    expect(dbMissingRes.status).toBe(503);
+    expect(dbMissingBody.error.code).toBe("DATABASE_URL_MISSING");
+
+    const authMissingRes = handleApiError(
+      new Error("AUTH_SECRET is required in production.")
+    );
+    const authMissingBody = (await authMissingRes.json()) as {
+      error: { code: string; message: string };
+    };
+    expect(authMissingRes.status).toBe(500);
+    expect(authMissingBody.error.code).toBe("AUTH_SECRET_MISSING");
+  });
 });

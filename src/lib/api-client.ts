@@ -44,6 +44,33 @@ export class ApiClientError extends Error {
   }
 }
 
+const ERROR_TITLE_MAP: Record<string, string> = {
+  DATABASE_URL_MISSING: "Database Configuration Error",
+  DATABASE_URL_INVALID: "Invalid Database Configuration",
+  DATABASE_CONNECTION_ERROR: "Service Temporarily Unavailable",
+  DATABASE_CONNECTION_REFUSED: "Service Temporarily Unavailable",
+  DATABASE_CONNECTION_TIMEOUT: "Service Temporarily Unavailable",
+  DATABASE_UNAVAILABLE: "Service Temporarily Unavailable",
+  USER_TABLE_NOT_FOUND: "Database Setup Incomplete",
+  DATABASE_TABLE_MISSING: "Database Setup Incomplete",
+  DATABASE_MIGRATION_REQUIRED: "Database Setup Incomplete",
+  DATABASE_MIGRATION_ERROR: "Database Setup Incomplete",
+  DATABASE_SCHEMA_ERROR: "Database Setup Incomplete",
+  DATABASE_SCHEMA_MISMATCH: "Database Setup Incomplete",
+  AUTH_SECRET_MISSING: "Authentication Configuration Error",
+  AUTH_SECRET_INVALID: "Authentication Configuration Error",
+  AUTH_CONFIGURATION_ERROR: "Authentication Unavailable",
+  AUTH_PROVIDER_CONFIGURATION_ERROR: "Social Login Unavailable",
+  EMAIL_ALREADY_EXISTS: "Account Already Exists",
+  INVALID_CREDENTIALS: "Invalid Credentials",
+  AUTH_INVALID_CREDENTIALS: "Invalid Credentials",
+  EXTERNAL_API_KEY_MISSING: "Service Configuration Error",
+  ENV_CONFIGURATION_ERROR: "Application Configuration Error",
+  ENV_VARIABLE_MISSING: "Application Configuration Error",
+  ENV_VARIABLE_INVALID: "Application Configuration Error",
+  REGISTRATION_FAILED: "Registration Unsuccessful"
+};
+
 export function formatFrontendError(error: unknown): {
   title: string;
   message: string;
@@ -52,17 +79,19 @@ export function formatFrontendError(error: unknown): {
   code: string;
 } {
   if (error instanceof ApiClientError) {
+    const mappedTitle = ERROR_TITLE_MAP[error.code];
     return {
       title:
-        error.statusCode === 401
+        mappedTitle ??
+        (error.statusCode === 401
           ? "Session expired"
           : error.statusCode === 403
             ? "Permission denied"
             : error.statusCode === 404
               ? "Resource missing"
               : error.statusCode >= 500
-                ? "Server failure"
-                : "Request error",
+                ? "Something Went Wrong"
+                : "Request error"),
       message: error.message,
       resolution: error.resolution,
       referenceId: error.referenceId,
