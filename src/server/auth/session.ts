@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { prisma } from "@/server/db/client";
-import { AppError } from "@/server/errors";
+import { AppError, ApplicationError } from "@/server/errors";
 import {
   generateOpaqueToken,
   hashPassword,
@@ -273,7 +273,17 @@ export async function registerUser(params: {
     where: { code: "FREE" }
   });
 
-  const passwordHash = hashPassword(params.password);
+  let passwordHash: string;
+  try {
+    passwordHash = hashPassword(params.password);
+  } catch (err) {
+    throw new ApplicationError({
+      statusCode: 500,
+      code: "PASSWORD_HASHING_FAILED",
+      message: "We could not securely process your password. Please try again.",
+      cause: err
+    });
+  }
   const orgName =
     params.organizationName?.trim() || `${fullName}'s Workspace`;
   const uniqueSuffix = randomBytes(5).toString("hex");
