@@ -56,15 +56,85 @@ export const ErrorCodeRegistry: Record<string, ErrorCodeDefinition> = {
     resolution:
       "Check the database username and password in DATABASE_URL."
   },
+  DATABASE_URL_MISSING: {
+    code: "DATABASE_URL_MISSING",
+    status: 503,
+    category: "CONFIG",
+    severity: "critical",
+    message:
+      "The application cannot connect to its database because the required database configuration is missing. Please contact the administrator.",
+    resolution:
+      "Set the DATABASE_URL environment variable in .env or Vercel project settings."
+  },
   DATABASE_URL_INVALID: {
     code: "DATABASE_URL_INVALID",
+    status: 503,
+    category: "CONFIG",
+    severity: "critical",
+    message:
+      "The database connection configuration is invalid. Please contact the administrator to review the database settings.",
+    resolution:
+      "Provide a valid PostgreSQL connection string in DATABASE_URL."
+  },
+  DATABASE_CONNECTION_REFUSED: {
+    code: "DATABASE_CONNECTION_REFUSED",
     status: 503,
     category: "DATABASE",
     severity: "critical",
     message:
-      "The database connection configuration is invalid.",
+      "We're currently unable to connect to the database. Please try again shortly. If the problem persists, contact support.",
     resolution:
-      "Provide a valid PostgreSQL connection string in DATABASE_URL."
+      "Verify that the PostgreSQL server is running and accepting connections."
+  },
+  DATABASE_CONNECTION_TIMEOUT: {
+    code: "DATABASE_CONNECTION_TIMEOUT",
+    status: 504,
+    category: "DATABASE",
+    severity: "high",
+    message:
+      "The database connection timed out. Please try again shortly.",
+    resolution:
+      "Check database network connectivity, firewall rules, and server load."
+  },
+  DATABASE_UNAVAILABLE: {
+    code: "DATABASE_UNAVAILABLE",
+    status: 503,
+    category: "DATABASE",
+    severity: "critical",
+    message:
+      "We're currently unable to connect to the database. Please try again shortly. If the problem persists, contact support.",
+    resolution:
+      "Check PostgreSQL service status and connection pooler availability."
+  },
+  DATABASE_AUTHENTICATION_FAILED: {
+    code: "DATABASE_AUTHENTICATION_FAILED",
+    status: 503,
+    category: "DATABASE",
+    severity: "critical",
+    message:
+      "Database authentication failed. The application could not sign in to the database.",
+    resolution:
+      "Check the database username and password in DATABASE_URL."
+  },
+  DATABASE_MIGRATION_REQUIRED: {
+    code: "DATABASE_MIGRATION_REQUIRED",
+    status: 503,
+    category: "DATABASE",
+    severity: "critical",
+    message:
+      "A required database table is missing. The database migrations may not have been applied. Please contact the administrator.",
+    resolution:
+      "Run `npm run db:migrate` to apply pending Prisma migrations."
+  },
+  DATABASE_SCHEMA_MISMATCH: {
+    code: "DATABASE_SCHEMA_MISMATCH",
+    status: 503,
+    category: "DATABASE",
+    severity: "critical",
+    message:
+      "The database schema does not match what the application expects. Please contact the administrator.",
+    resolution:
+      "Run `npm run db:migrate` and regenerate the Prisma client."
   },
   DATABASE_ENV_MISSING: {
     code: "DATABASE_ENV_MISSING",
@@ -275,8 +345,75 @@ export const ErrorCodeRegistry: Record<string, ErrorCodeDefinition> = {
     category: "CONFIG",
     severity: "critical",
     message:
-      "Authentication is temporarily unavailable due to missing server security configuration.",
+      "The authentication service is not properly configured because a required security setting is missing. Please contact the administrator.",
     resolution: "Set AUTH_SECRET (minimum 32 characters) in environment variables."
+  },
+  AUTH_SECRET_INVALID: {
+    code: "AUTH_SECRET_INVALID",
+    status: 500,
+    category: "CONFIG",
+    severity: "critical",
+    message:
+      "The authentication service cannot initialize because its security configuration is invalid. Please contact the administrator.",
+    resolution: "Set AUTH_SECRET to a valid random string of at least 32 characters."
+  },
+  AUTH_CONFIGURATION_ERROR: {
+    code: "AUTH_CONFIGURATION_ERROR",
+    status: 500,
+    category: "CONFIG",
+    severity: "critical",
+    message:
+      "The authentication service is currently unavailable due to a configuration problem. Please contact the administrator.",
+    resolution: "Review AUTH_SECRET and OAuth environment variables."
+  },
+  AUTH_INVALID_CREDENTIALS: {
+    code: "AUTH_INVALID_CREDENTIALS",
+    status: 401,
+    category: "AUTH",
+    severity: "low",
+    message: "Invalid email or password.",
+    resolution: "Check your email and password and try again."
+  },
+  AUTH_SESSION_CREATION_FAILED: {
+    code: "AUTH_SESSION_CREATION_FAILED",
+    status: 500,
+    category: "AUTH",
+    severity: "high",
+    message: "Your account was created, but we could not start your session. Please sign in.",
+    resolution: "Try signing in on the login page."
+  },
+  AUTH_SESSION_EXPIRED: {
+    code: "AUTH_SESSION_EXPIRED",
+    status: 401,
+    category: "AUTH",
+    severity: "low",
+    message: "Your session has expired. Sign in again.",
+    resolution: "Sign in again to continue."
+  },
+  AUTH_PASSWORD_HASHING_FAILED: {
+    code: "AUTH_PASSWORD_HASHING_FAILED",
+    status: 500,
+    category: "AUTH",
+    severity: "critical",
+    message: "We could not securely process your password. Please try again.",
+    resolution: "Retry registration. If the problem persists, contact support with the reference ID."
+  },
+  AUTH_PASSWORD_VERIFICATION_FAILED: {
+    code: "AUTH_PASSWORD_VERIFICATION_FAILED",
+    status: 500,
+    category: "AUTH",
+    severity: "high",
+    message: "We could not verify your password due to an internal error. Please try again.",
+    resolution: "Retry sign-in. If the problem persists, contact support with the reference ID."
+  },
+  AUTH_PROVIDER_CONFIGURATION_ERROR: {
+    code: "AUTH_PROVIDER_CONFIGURATION_ERROR",
+    status: 503,
+    category: "CONFIG",
+    severity: "high",
+    message:
+      "Social authentication is temporarily unavailable because the required provider configuration is missing.",
+    resolution: "Configure the OAuth client ID and secret in environment variables."
   },
   SESSION_EXPIRED: {
     code: "SESSION_EXPIRED",
@@ -624,13 +761,117 @@ export const ErrorCodeRegistry: Record<string, ErrorCodeDefinition> = {
     message: "The requested resource could not be found.",
     resolution: "Verify the URL or resource ID."
   },
+  ENV_VARIABLE_MISSING: {
+    code: "ENV_VARIABLE_MISSING",
+    status: 500,
+    category: "CONFIG",
+    severity: "critical",
+    message: "A required application setting is missing or incorrectly configured. Please contact the administrator.",
+    resolution: "Check required environment variables in .env or Vercel settings."
+  },
+  ENV_VARIABLE_INVALID: {
+    code: "ENV_VARIABLE_INVALID",
+    status: 500,
+    category: "CONFIG",
+    severity: "critical",
+    message: "A required application setting is missing or incorrectly configured. Please contact the administrator.",
+    resolution: "Verify environment variable formats in .env or Vercel settings."
+  },
   ENV_CONFIGURATION_ERROR: {
     code: "ENV_CONFIGURATION_ERROR",
     status: 500,
     category: "CONFIG",
     severity: "critical",
-    message: "Application environment configuration is incomplete or invalid.",
+    message: "A required application setting is missing or incorrectly configured. Please contact the administrator.",
     resolution: "Check required environment variables in .env or Vercel settings."
+  },
+  VERCEL_CONFIGURATION_ERROR: {
+    code: "VERCEL_CONFIGURATION_ERROR",
+    status: 500,
+    category: "CONFIG",
+    severity: "critical",
+    message: "A required Vercel deployment setting is missing or incorrectly configured. Please contact the administrator.",
+    resolution: "Review Vercel project environment variables and build settings."
+  },
+  EXTERNAL_API_KEY_MISSING: {
+    code: "EXTERNAL_API_KEY_MISSING",
+    status: 503,
+    category: "CONFIG",
+    severity: "high",
+    message: "A required external service is not properly configured. Please contact the administrator.",
+    resolution: "Configure the required external API key in environment variables."
+  },
+  EXTERNAL_SERVICE_CONFIGURATION_ERROR: {
+    code: "EXTERNAL_SERVICE_CONFIGURATION_ERROR",
+    status: 503,
+    category: "CONFIG",
+    severity: "high",
+    message: "A required external service is not properly configured. Please contact the administrator.",
+    resolution: "Verify external service credentials and endpoint configuration."
+  },
+  INVALID_REQUEST: {
+    code: "INVALID_REQUEST",
+    status: 400,
+    category: "VALIDATION",
+    severity: "low",
+    message: "The request was invalid. Review your input and try again.",
+    resolution: "Check the request parameters and payload."
+  },
+  RESOURCE_NOT_FOUND: {
+    code: "RESOURCE_NOT_FOUND",
+    status: 404,
+    category: "VALIDATION",
+    severity: "low",
+    message: "The requested resource could not be found.",
+    resolution: "Verify the resource identifier and try again."
+  },
+  RESOURCE_ALREADY_EXISTS: {
+    code: "RESOURCE_ALREADY_EXISTS",
+    status: 409,
+    category: "VALIDATION",
+    severity: "low",
+    message: "A resource with these details already exists.",
+    resolution: "Use a different identifier or update the existing resource."
+  },
+  PERMISSION_DENIED: {
+    code: "PERMISSION_DENIED",
+    status: 403,
+    category: "AUTH",
+    severity: "medium",
+    message: "You don't have permission to perform this action.",
+    resolution: "Contact your workspace administrator if you need access."
+  },
+  NETWORK_ERROR: {
+    code: "NETWORK_ERROR",
+    status: 502,
+    category: "NETWORK",
+    severity: "medium",
+    message: "A network error occurred while communicating with an external service.",
+    resolution: "Retry the operation in a moment."
+  },
+  FILE_UPLOAD_FAILED: {
+    code: "FILE_UPLOAD_FAILED",
+    status: 400,
+    category: "MEDIA",
+    severity: "low",
+    message: "Your file could not be uploaded. Check its format and size.",
+    resolution: "Ensure the file meets format and size requirements and retry."
+  },
+  EXTERNAL_API_ERROR: {
+    code: "EXTERNAL_API_ERROR",
+    status: 502,
+    category: "NETWORK",
+    severity: "medium",
+    message: "An external service returned an error while processing your request.",
+    resolution: "Retry the operation. If it persists, check external provider status."
+  },
+  UNKNOWN_INTERNAL_ERROR: {
+    code: "UNKNOWN_INTERNAL_ERROR",
+    status: 500,
+    category: "INTERNAL",
+    severity: "high",
+    message: "We couldn't complete your request due to an unexpected error. Please try again. If the problem persists, contact support using the reference ID below.",
+    resolution: "Retry the operation or share the reference ID with support."
   },
   INTERNAL_ERROR: {
     code: "INTERNAL_ERROR",

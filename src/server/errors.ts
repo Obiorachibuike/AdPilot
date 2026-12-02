@@ -257,19 +257,23 @@ export function handleApiError(
     );
   }
 
-  const databaseFailure = ErrorClassifier.classifyDatabaseFailure(error);
+  const envFailure = ErrorClassifier.classifyEnvironmentError(error);
+  const databaseFailure = envFailure
+    ? null
+    : ErrorClassifier.classifyDatabaseFailure(error);
+  const classified = envFailure ?? databaseFailure;
   const fallbackDef =
     ErrorCodeRegistry[context.fallbackCode ?? ""] ??
     ErrorCodeRegistry.INTERNAL_ERROR;
 
   const code =
-    databaseFailure?.code ?? context.fallbackCode ?? "INTERNAL_ERROR";
-  const status = databaseFailure?.status ?? fallbackDef.status ?? 500;
-  const category = databaseFailure?.category ?? fallbackDef.category;
-  const severity = databaseFailure?.severity ?? fallbackDef.severity;
-  const resolution = databaseFailure?.resolution ?? fallbackDef.resolution;
+    classified?.code ?? context.fallbackCode ?? "INTERNAL_ERROR";
+  const status = classified?.status ?? fallbackDef.status ?? 500;
+  const category = classified?.category ?? fallbackDef.category;
+  const severity = classified?.severity ?? fallbackDef.severity;
+  const resolution = classified?.resolution ?? fallbackDef.resolution;
   const message =
-    databaseFailure?.message ??
+    classified?.message ??
     (code === "REGISTRATION_FAILED"
       ? "We could not complete registration. Please try again shortly."
       : code === "AUTHENTICATION_FAILED"
