@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { AppError } from "@/server/errors";
 import {
   ADS_CAPABILITY_REGISTRY,
   isProviderCredentialsConfigured,
@@ -29,8 +30,6 @@ function isSandboxAllowed(): boolean {
 
 abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
   abstract readonly providerKey: AdsProviderKey;
-  protected abstract readonly oauthBaseUrl: string;
-  protected abstract readonly clientIdEnv: string;
 
   async getCapabilities(): Promise<PlatformCapabilities> {
     return ADS_CAPABILITY_REGISTRY[this.providerKey];
@@ -50,7 +49,7 @@ abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
           connected: false,
           isSandbox: false,
           message:
-            "Sandbox ad accounts are disabled in production. Configure official Marketing API credentials."
+            "Sandbox ad accounts are disabled in production. Configure an approved live integration."
         };
       }
       return {
@@ -66,31 +65,18 @@ abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
       return {
         provider: this.providerKey,
         connected: false,
-        oauthState: pkce.state,
         isSandbox: false,
-        message: `Live ${cap.displayName} requires environment credentials: ${cap.requiredEnvVars.join(", ")}.`
+        message: `Live ${cap.displayName} account linking is unavailable until the required provider credentials and a verified OAuth flow are configured.`
       };
     }
 
-    const url = new URL(this.oauthBaseUrl);
-    url.searchParams.set("client_id", process.env[this.clientIdEnv] || "");
-    url.searchParams.set(
-      "redirect_uri",
-      params?.redirectUri ||
-        `${process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/api/platforms/ads/callback`
-    );
-    url.searchParams.set("response_type", "code");
-    url.searchParams.set("scope", cap.oauthScopes.join(" "));
-    url.searchParams.set("state", pkce.state);
-
-    return {
-      provider: this.providerKey,
-      connected: false,
-      authorizationUrl: url.toString(),
-      oauthState: pkce.state,
-      isSandbox: false,
-      message: `Redirect user to ${cap.displayName} authorization portal.`
-    };
+    throw new AppError({
+      statusCode: 503,
+      code: "OAUTH_CALLBACK_UNAVAILABLE",
+      message: `Live ${cap.displayName} account linking is unavailable because the server-side OAuth callback and token-exchange flow is not implemented.`,
+      resolution:
+        "Use the explicitly labelled non-production sandbox or wait until provider-specific callback handling is implemented and verified."
+    });
   }
 
   async getAccounts(
@@ -268,8 +254,6 @@ abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
 
 class MetaAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "META_ADS" as const;
-  protected readonly oauthBaseUrl = "https://www.facebook.com/v21.0/dialog/oauth";
-  protected readonly clientIdEnv = "META_ADS_APP_ID";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign
@@ -315,9 +299,6 @@ class MetaAdsAdapter extends BaseAdvertisingAdapter {
 
 class TikTokAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "TIKTOK_ADS" as const;
-  protected readonly oauthBaseUrl =
-    "https://business-api.tiktok.com/portal/auth";
-  protected readonly clientIdEnv = "TIKTOK_ADS_APP_ID";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign
@@ -362,9 +343,6 @@ class TikTokAdsAdapter extends BaseAdvertisingAdapter {
 
 class GoogleAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "GOOGLE_ADS" as const;
-  protected readonly oauthBaseUrl =
-    "https://accounts.google.com/o/oauth2/v2/auth";
-  protected readonly clientIdEnv = "GOOGLE_CLIENT_ID";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign
@@ -419,9 +397,6 @@ class GoogleAdsAdapter extends BaseAdvertisingAdapter {
 
 class LinkedInAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "LINKEDIN_ADS" as const;
-  protected readonly oauthBaseUrl =
-    "https://www.linkedin.com/oauth/v2/authorization";
-  protected readonly clientIdEnv = "LINKEDIN_ADS_CLIENT_ID";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign
@@ -458,8 +433,6 @@ class LinkedInAdsAdapter extends BaseAdvertisingAdapter {
 
 class XAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "X_ADS" as const;
-  protected readonly oauthBaseUrl = "https://twitter.com/i/oauth2/authorize";
-  protected readonly clientIdEnv = "X_ADS_CONSUMER_KEY";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign
@@ -499,8 +472,6 @@ class XAdsAdapter extends BaseAdvertisingAdapter {
 
 class PinterestAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "PINTEREST_ADS" as const;
-  protected readonly oauthBaseUrl = "https://www.pinterest.com/oauth/";
-  protected readonly clientIdEnv = "PINTEREST_ADS_APP_ID";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign
@@ -545,9 +516,6 @@ class PinterestAdsAdapter extends BaseAdvertisingAdapter {
 
 class SnapchatAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "SNAPCHAT_ADS" as const;
-  protected readonly oauthBaseUrl =
-    "https://accounts.snapchat.com/login/oauth2/authorize";
-  protected readonly clientIdEnv = "SNAPCHAT_ADS_CLIENT_ID";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign

@@ -6,7 +6,6 @@ import type {
 export interface AdsConnectionResult {
   provider: AdsProviderKey;
   connected: boolean;
-  authorizationUrl?: string;
   oauthState?: string;
   isSandbox: boolean;
   message: string;

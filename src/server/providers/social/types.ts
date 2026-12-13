@@ -6,9 +6,7 @@ import type {
 export interface ConnectionResult {
   provider: SocialProviderKey;
   connected: boolean;
-  authorizationUrl?: string;
   oauthState?: string;
-  codeVerifier?: string;
   isSandbox: boolean;
   message: string;
 }

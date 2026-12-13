@@ -17,11 +17,16 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
     await expect(page).toHaveURL(/\/login/);
   });
 
-  test("Owner signs in, sees all 4 beginner actions, creates AI ad, uploads existing ad without AI, and opens Admin Console", async ({
+  test("Owner signs in, creates AI and draft ads, opens Admin, and sees truthful platform availability", async ({
     page
   }) => {
+    const seedOwnerKey = process.env.SEED_OWNER_KEY?.trim();
+    if (!seedOwnerKey) {
+      throw new Error("Set SEED_OWNER_KEY to run the seeded super-admin browser test.");
+    }
     await page.goto("/login");
-    await page.getByRole("button", { name: "Owner / SuperAdmin" }).click();
+    await page.getByLabel("Email address").fill("admin@adpilot.io");
+    await page.getByLabel("Password").fill(seedOwnerKey);
     await page.getByRole("button", { name: "Sign In" }).click();
 
     await expect(page).toHaveURL(/\/dashboard/);
@@ -86,7 +91,7 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
 
     const uniqueStamp = Date.now();
     const uniqueFileName = `e2e-uploaded-banner-${uniqueStamp}.png`;
-    const uniqueCaption = `Authentic uploaded ad caption published without AI generation (${uniqueStamp}).`;
+    const uniqueCaption = `Authentic uploaded ad caption saved as a draft without AI generation (${uniqueStamp}).`;
 
     const fileInput = page.locator('input[type="file"]');
     await fileInput.setInputFiles({
@@ -139,6 +144,17 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
     ).toBeVisible();
     await expect(
       page.getByText("Active AI Orchestration Registry (Priority Ordered)")
+    ).toBeVisible();
+
+    await page.goto("/dashboard/platforms");
+    await expect(
+      page.getByText(/Live OAuth account linking is unavailable/)
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /OAuth 2\.0 PKCE/ })
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: /Connect Dev Sandbox/ }).first()
     ).toBeVisible();
   });
 });

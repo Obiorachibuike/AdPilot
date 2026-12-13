@@ -357,6 +357,25 @@ export const ErrorCodeRegistry: Record<string, ErrorCodeDefinition> = {
       "The authentication service cannot initialize because its security configuration is invalid. Please contact the administrator.",
     resolution: "Set AUTH_SECRET to a valid random string of at least 32 characters."
   },
+  ENCRYPTION_KEY_MISSING: {
+    code: "ENCRYPTION_KEY_MISSING",
+    status: 503,
+    category: "CONFIG",
+    severity: "critical",
+    message:
+      "Credential encryption is unavailable because a required security setting is missing.",
+    resolution:
+      "Set ENCRYPTION_KEY to the same durable secret used to encrypt stored credentials. Do not rotate it without re-encrypting existing values."
+  },
+  ENCRYPTION_KEY_INVALID: {
+    code: "ENCRYPTION_KEY_INVALID",
+    status: 503,
+    category: "CONFIG",
+    severity: "critical",
+    message: "Credential encryption cannot start because its key configuration is invalid.",
+    resolution:
+      "Configure a stable, strong ENCRYPTION_KEY and preserve the existing key for stored credentials."
+  },
   AUTH_CONFIGURATION_ERROR: {
     code: "AUTH_CONFIGURATION_ERROR",
     status: 500,
@@ -479,6 +498,15 @@ export const ErrorCodeRegistry: Record<string, ErrorCodeDefinition> = {
     severity: "medium",
     message: "The authentication state parameter is invalid or expired.",
     resolution: "Restart the connection flow from the beginning."
+  },
+  OAUTH_CALLBACK_UNAVAILABLE: {
+    code: "OAUTH_CALLBACK_UNAVAILABLE",
+    status: 503,
+    category: "SOCIAL",
+    severity: "high",
+    message: "Live provider account linking is not available yet.",
+    resolution:
+      "Use the explicitly labelled non-production sandbox or wait until the provider callback and token-exchange flow is implemented and verified."
   },
   RATE_LIMIT_EXCEEDED: {
     code: "RATE_LIMIT_EXCEEDED",
@@ -721,6 +749,16 @@ export const ErrorCodeRegistry: Record<string, ErrorCodeDefinition> = {
     message: "Failed to store or retrieve the media file from storage.",
     resolution: "Verify storage driver configuration (Cloudinary, S3, or local)."
   },
+  STORAGE_CONFIGURATION_ERROR: {
+    code: "STORAGE_CONFIGURATION_ERROR",
+    status: 503,
+    category: "CONFIG",
+    severity: "critical",
+    message:
+      "Media uploads are unavailable because the configured storage backend is incomplete.",
+    resolution:
+      "Configure STORAGE_DRIVER and all required credentials for the selected persistent storage provider."
+  },
 
   // =========================================================================
   // BACKGROUND JOBS & QUEUES
@@ -779,7 +817,7 @@ export const ErrorCodeRegistry: Record<string, ErrorCodeDefinition> = {
   },
   ENV_CONFIGURATION_ERROR: {
     code: "ENV_CONFIGURATION_ERROR",
-    status: 500,
+    status: 503,
     category: "CONFIG",
     severity: "critical",
     message: "A required application setting is missing or incorrectly configured. Please contact the administrator.",

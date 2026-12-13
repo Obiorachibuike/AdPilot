@@ -2,7 +2,7 @@
 
 > **"Create ads. Post everywhere. Grow effortlessly."**
 
-AdPilot is a production-grade AI-powered advertising creation, centralized multi-platform organic social publishing, and paid campaign management SaaS platform built with **Next.js 15 App Router**, **React 19**, **TypeScript (strict)**, **Tailwind CSS**, **PostgreSQL**, **Prisma 7**, **pg-boss**, **Sharp**, and **FFmpeg**.
+AdPilot is an AI-assisted advertising creation, multichannel publishing, and paid campaign management application built with **Next.js 15 App Router**, **React 19**, **TypeScript (strict)**, **Tailwind CSS**, **PostgreSQL**, **Prisma 7**, **pg-boss**, **Sharp**, and **FFmpeg**. Provider and platform adapters require real credentials and account approval before they can operate live.
 
 ---
 
@@ -13,20 +13,20 @@ AdPilot is a production-grade AI-powered advertising creation, centralized multi
    - Orchestrated through **Agnes AI** as primary provider with dynamic admin-managed fallback routing to **OpenAI**, **Hugging Face**, or any OpenAI-compatible gateway. Never fabricates product claims, testimonials, or pricing.
 
 
-2. **Existing Ad Upload & Direct Publishing (`/dashboard/existing-ads`)**
-   - Upload finished images (`JPG`, `JPEG`, `PNG`, `WebP`, `GIF`) and videos (`MP4`, `MOV`) verified via binary magic bytes and publish or schedule **without requiring AI generation**.
+2. **Existing Ad Upload & Publishing Preparation (`/dashboard/existing-ads`)**
+   - Upload finished images (`JPG`, `JPEG`, `PNG`, `WebP`, `GIF`) and videos (`MP4`, `MOV`) verified via binary magic bytes, then prepare and schedule posts without requiring AI generation. Real-world publishing is unavailable until live OAuth account linking is completed; only explicitly marked sandbox outcomes are testable here.
    - Optional non-destructive AI polish creates a separate `CreativeVersion` while keeping original uploaded assets and original copy untouched.
 
-3. **Separated Multi-Platform Organic & Paid Engines (`/dashboard/platforms`, `/dashboard/published`, `/dashboard/campaigns`)**
-   - **Organic Publishing (`SocialPublishingProvider`)**: Facebook Pages, Instagram Professional, TikTok, YouTube Shorts/Videos, LinkedIn, X, Pinterest, Snapchat, WhatsApp Business, and Messenger. Independent per-platform execution preserves partial successes and prevents duplicate re-publishing on retry.
-   - **Paid Advertising (`AdvertisingProvider`)**: Meta Ads, TikTok Ads, Google Ads / YouTube Ads, LinkedIn Ads, X Ads, Pinterest Ads, and Snapchat Ads with full `Campaign → AdGroup → AdCreative → Ad` hierarchy, organization spend caps, mandatory two-step approval + final activation confirmation, and instant emergency campaign pause.
+3. **Organic & Paid Provider Adapter Catalog (`/dashboard/platforms`, `/dashboard/published`, `/dashboard/campaigns`)**
+   - Code includes organic and paid provider interfaces, capability checks, approval controls, schedules, and sandbox paths. Live social/paid account linking is currently unavailable: the previously declared callback paths have no handlers, and no token-exchange routes exist. Configured live linking fails closed with `OAUTH_CALLBACK_UNAVAILABLE`. Do not treat sandbox activity as live publishing or spend.
+   - Paid campaign and social posting workflows have local/sandbox implementations; live provider contracts, account permissions, API approvals, and campaign mutations have not been verified in this environment.
 
 4. **UTC Scheduling & Dedicated Background Worker (`/dashboard/calendar`, `src/worker/index.ts`)**
    - Schedules are persisted in UTC, rendered in the user's configured timezone, and executed by a dedicated Node.js `pg-boss` worker subscribing to 14 named queues with retries, exponential backoff, idempotency keys, and dead-letter queues (`*-dlq`).
 
 5. **Creative Studio & Brand Identity Library (`/dashboard/creative-studio`, `/dashboard/brands`)**
    - High-speed synchronous banner rendering & multi-aspect-ratio image adaptation (`1:1`, `4:5`, `9:16`, `16:9`, `2:3`) powered by **Sharp**.
-   - Asynchronous short-form H.264 `.mp4` video synthesis & reframing powered by **FFmpeg** on the background worker (never blocking HTTP request handlers).
+   - Asynchronous short-form H.264 `.mp4` video processing, reframing, and storyboard rendering powered by **FFmpeg** on the background worker. This is not text-to-video model generation.
 
 6. **Immutable SHA-256 Approval System (`/dashboard/approvals`)**
    - Cryptographic SHA-256 snapshots lock approved content. Any material edit after approval automatically invalidates approval across UI, API, and background worker.
@@ -38,6 +38,14 @@ AdPilot is a production-grade AI-powered advertising creation, centralized multi
    - Strict `Organization` / `Workspace` / `Client` isolation with 8 RBAC roles (`OWNER`, `ADMIN`, `APPROVER`, `CAMPAIGN_MANAGER`, `CONTENT_CREATOR`, `EDITOR`, `ANALYST`, `CLIENT_VIEWER`).
    - Subscription plans (`Free`, `Starter`, `Professional`, `Agency`, `Enterprise`), AI credit metering, and cryptographically verified **Paystack**, **Flutterwave**, and **Stripe** webhooks.
    - Super-Admin console (`/admin`) for dynamic AI provider/model CRUD with AES-256-GCM encrypted API keys (zero hardcoded model names).
+
+---
+
+## Integration Status & Limitations
+
+Code-level adapters are not proof of an operational live integration. External AI, social, paid-ad, payment, and storage services require valid credentials, provider-side account access, and any required platform review. Specifically, this checkout has no server-side social or paid-ad OAuth callback/token-exchange route; the prior adapter-declared paths had no handlers, so live account linking is disabled with `OAUTH_CALLBACK_UNAVAILABLE`. Automated CI exercises local database flows and explicit sandbox adapters; it does not certify live provider contracts or account permissions. Do not treat sandbox posts, demo campaigns, or sample assets as published production results.
+
+This repository is the AdPilot baseline, not the complete AdLoom scope described in the implementation brief. Audio generation, 3D/VFX, long-form video repurposing, a general-purpose provider gateway, full product-reference accuracy checks, and the developer API/SDK remain unimplemented and must be delivered in separately verified phases.
 
 ---
 
@@ -80,7 +88,7 @@ If you already run PostgreSQL locally, set `DATABASE_URL` in `.env`. Otherwise s
 npm run db:dev-server
 ```
 
-In a new terminal, generate Prisma Client, apply migrations, and seed demo data:
+Before seeding, set `ALLOW_DEMO_SEED=true` only for this isolated local database plus unique local-only `SEED_OWNER_KEY` and `SEED_EDITOR_KEY` passphrases in `.env`. The opt-in is disabled by default and production always rejects the seed. In a new terminal, generate Prisma Client, apply migrations, and seed demo data:
 
 ```bash
 npm run db:generate
@@ -98,10 +106,11 @@ npm run dev
 npm run worker
 ```
 
-### Demo Workspace Credentials (from `npm run db:seed`)
+### Local Development Demo Accounts (from `npm run db:seed`)
 
-- **Owner & Super-Admin**: `admin@adpilot.io` / `AdPilotAdmin2026!`
-- **Team Editor**: `editor@adpilot.io` / `AdPilotEditor2026!`
+Set `ALLOW_DEMO_SEED=true` and distinct `SEED_OWNER_KEY` / `SEED_EDITOR_KEY` values in your ignored local `.env` before seeding. The login screen does not prefill or ship demo passwords. The seed is disabled by default and always refuses `NODE_ENV=production`; sandbox accounts are clearly labelled, sample posts/campaigns remain drafts, and no platform metrics or verified attribution are invented. Do not use fixture accounts or data in a deployed environment.
+
+Public registration creates a normal user, never a global super-admin. For production bootstrap, register the intended account and follow the explicit audited promotion command in [`DEPLOYMENT.md`](./DEPLOYMENT.md#production-account-bootstrap-and-demo-data-safety).
 
 ---
 
@@ -121,7 +130,8 @@ npm run vercel:build    # Vercel deployment build (Production applies migrations
 
 ## Documentation Index
 
+- [`docs/REPOSITORY_AUDIT.md`](./docs/REPOSITORY_AUDIT.md) — evidence-based repository audit, `public.User` findings, Phase 0 changes, verification status, and phase boundary
 - [`DEPLOYMENT.md`](./DEPLOYMENT.md) — Cloud deployment guide (Vercel + Worker + Managed PostgreSQL + Object Storage + Launch Checklist)
 - [`docs/API_REFERENCE.md`](./docs/API_REFERENCE.md) — Authenticated REST & SSE endpoint reference
-- [`docs/PLATFORM_OAUTH_SETUP.md`](./docs/PLATFORM_OAUTH_SETUP.md) — Social OAuth 2.0 + PKCE, Paid Ads APIs, Agnes AI, and Payment Gateway setup
+- [`docs/PLATFORM_OAUTH_SETUP.md`](./docs/PLATFORM_OAUTH_SETUP.md) — provider configuration inventory, integration limitations, and live-verification checklist
 - [`docs/WORKER_ARCHITECTURE.md`](./docs/WORKER_ARCHITECTURE.md) — `pg-boss` 14-queue topology, retries, idempotency, and scaling

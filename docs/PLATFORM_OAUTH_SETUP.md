@@ -1,31 +1,32 @@
-# Platform OAuth, Paid Ads & AI Provider Setup Guide
+# Provider Configuration Inventory & Verification Checklist
+
+This is an inventory of adapter configuration names and prerequisites, not a certification of live provider availability, commercial licensing, API-contract compatibility, or platform approval. Before enabling a production integration, verify its current official documentation, account eligibility, scopes, review requirements, provider terms, and contract behavior with the actual credentials. Automated tests use local or explicit sandbox adapters.
 
 AdPilot strictly separates **Organic Social Publishing (`SocialPublishingProvider`)** from **Paid Advertising Management (`AdvertisingProvider`)** because real-world platforms enforce distinct OAuth scopes, endpoints, and account hierarchies for organic posts vs. paid media spend.
 
-All OAuth flows use **RFC 7636 PKCE (`S256`)** and signed `state` parameters, and all access/refresh tokens are encrypted at rest with **AES-256-GCM** (`ENCRYPTION_KEY`).
+The source contains a PKCE helper, but the current social and paid-ad `connect` methods do not initiate a live OAuth flow, and there are no matching server-side callback/token-exchange routes. Live account linking is unavailable in this checkout; the callback paths previously declared by adapters must not be treated as working production endpoints. Persisted provider credentials use **AES-256-GCM** with `ENCRYPTION_KEY`.
 
 ---
 
 ## 1. AI Providers Setup (`Agnes AI` Primary + Optional Fallbacks)
 
-You can configure AI providers either via environment variables in `.env` OR dynamically at runtime in **`/admin` → Configure AI Provider & Encrypted Key** (no code deploy required):
+AI provider adapters can be configured via environment variables in `.env` or via **`/admin` → Configure AI Provider & Encrypted Key** where supported. Configuration values below are not evidence that the named provider is currently available, commercially licensed for your use, or contract-compatible; verify provider documentation and terms before enabling a live integration. Runtime administration does not guarantee a code deploy is unnecessary if the adapter or model contract changes:
 
 1. **Agnes AI (Primary Orchestrator)**
-   - Env: `AGNES_BASE_URL="https://api.agnes-ai.com/v1"`, `AGNES_API_KEY="..."`
+   - Env: `AGNES_AI_API_URL="https://api.agnes-ai.com/v1"`, `AGNES_AI_API_KEY="..."` (these are the names read by the current application).
    - Default Role: Primary copywriting, campaign strategy, platform adaptation, marketing assistant, and optimization analysis.
 2. **OpenAI (Optional Fallback / Specialized Provider)**
-   - Env: `OPENAI_BASE_URL="https://api.openai.com/v1"`, `OPENAI_API_KEY="..."`
+   - Env names read by the current source: `OPENAI_API_URL="https://api.openai.com/v1"`, `OPENAI_API_KEY="..."`
 3. **Hugging Face Inference (Optional Specialized Provider)**
-   - Env: `HUGGINGFACE_BASE_URL="https://api-inference.huggingface.co/v1"`, `HUGGINGFACE_API_KEY="..."`
+   - Env names read by the current source: `HUGGINGFACE_API_URL="https://api-inference.huggingface.co/models"`, `HUGGINGFACE_API_KEY="..."`
 
 ---
 
-## 2. Organic Social Publishing OAuth Setup (`SocialPublishingProvider`)
+## 2. Organic Social Adapter Inventory (Live OAuth Unavailable)
 
-Set Callback URL in each developer portal to:
-`https://<your-domain>/dashboard/platforms`
+The prior social adapter pointed to `/api/platforms/oauth/callback`, but no handler exists at that route. The API now fails closed for live account linking with `OAUTH_CALLBACK_UNAVAILABLE`; do not register this URI as a working production integration. Build and verify the server-side callback, state/PKCE validation, code exchange, and token persistence before enabling live OAuth.
 
-| Platform | Required Environment Variables | Official Scopes & Honest Limitations |
+| Platform | Adapter Credential Names | Scope values in source to verify against current official docs |
 | :--- | :--- | :--- |
 | **Facebook Pages** | `META_APP_ID`, `META_APP_SECRET` | `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`. Personal Facebook profiles are not supported by Meta's Graph API for automated publishing. |
 | **Instagram Professional** | `META_APP_ID`, `META_APP_SECRET` | `instagram_basic`, `instagram_content_publish`, `instagram_manage_insights`. Requires an Instagram Business or Creator account linked to a Facebook Page; media (image/video) is mandatory. |
@@ -40,9 +41,11 @@ Set Callback URL in each developer portal to:
 
 ---
 
-## 3. Paid Advertising APIs Setup (`AdvertisingProvider`)
+## 3. Paid Advertising API Adapter Inventory (`AdvertisingProvider`)
 
-| Platform | Required Environment Variables | Notes |
+The prior paid-ad adapter pointed to `/api/platforms/ads/callback`, but there is no matching route or token-exchange implementation. The API fails closed for live account linking with `OAUTH_CALLBACK_UNAVAILABLE`; this table does not mean any paid-ad connection is operational.
+
+| Platform | Adapter Credential Names | Scope / access notes to verify against current official docs |
 | :--- | :--- | :--- |
 | **Meta Ads** (Facebook, Instagram, Messenger, WhatsApp Click-to-Message) | `META_APP_ID`, `META_APP_SECRET` | `ads_management`, `ads_read`, `business_management`. |
 | **TikTok Ads** | `TIKTOK_ADS_APP_ID`, `TIKTOK_ADS_SECRET` | TikTok Marketing API advertiser account access. |

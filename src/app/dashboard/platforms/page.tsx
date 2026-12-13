@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { PlugZap, ShieldCheck, Unplug, ExternalLink } from "lucide-react";
+import { PlugZap, ShieldCheck, Unplug } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import { useAppUi } from "@/components/providers/app-providers";
 import {
@@ -48,6 +48,7 @@ export default function PlatformsPage() {
   const [paidCaps, setPaidCaps] = useState<PaidCap[]>([]);
   const [socialAccounts, setSocialAccounts] = useState<ConnectedSocial[]>([]);
   const [adAccounts, setAdAccounts] = useState<ConnectedAd[]>([]);
+  const [sandboxEnabled, setSandboxEnabled] = useState(false);
 
   const [sandboxAccountName, setSandboxAccountName] = useState("");
   const [working, setWorking] = useState(false);
@@ -58,54 +59,27 @@ export default function PlatformsPage() {
       adsCapabilities: PaidCap[];
       socialAccounts: ConnectedSocial[];
       advertisingAccounts: ConnectedAd[];
+      sandboxEnabled: boolean;
     }>("/api/platforms");
     setOrganicCaps(res.socialCapabilities || []);
     setPaidCaps(res.adsCapabilities || []);
     setSocialAccounts(res.socialAccounts || []);
     setAdAccounts(res.advertisingAccounts || []);
+    setSandboxEnabled(res.sandboxEnabled === true);
   }, []);
 
   useEffect(() => {
     loadPlatforms();
   }, [loadPlatforms]);
 
-  async function startOAuthFlow(provider: string) {
-    try {
-      const res = await apiFetch<{
-        connected: boolean;
-        oauthUrl?: string;
-        message?: string;
-      }>("/api/platforms", {
-        method: "POST",
-        body: JSON.stringify({
-          action: "CONNECT_SOCIAL",
-          provider,
-          sandbox: false
-        })
-      });
-      toast({
-        title: `OAuth 2.0 PKCE Check (${provider})`,
-        description:
-          res.message ||
-          "Signed state & PKCE ready. Configure OAuth client credentials in .env for live redirect.",
-        variant: "info"
-      });
-      if (res.oauthUrl) {
-        navigator.clipboard?.writeText(res.oauthUrl).catch(() => {});
-      }
-    } catch (err) {
-      toast({
-        title: "OAuth initiation error",
-        description: err instanceof Error ? err.message : "",
-        variant: "error"
-      });
-    }
-  }
-
   async function connectSandboxOrganic(provider: string, displayName: string) {
     setWorking(true);
     try {
-      await apiFetch("/api/platforms", {
+      const result = await apiFetch<{
+        connected: boolean;
+        isSandbox: boolean;
+        message?: string;
+      }>("/api/platforms", {
         method: "POST",
         body: JSON.stringify({
           action: "CONNECT_SOCIAL",
@@ -114,10 +88,13 @@ export default function PlatformsPage() {
           accountName: sandboxAccountName.trim() || `${displayName} Sandbox`
         })
       });
+      if (!result.connected || !result.isSandbox) {
+        throw new Error(result.message || "The sandbox account was not created.");
+      }
       setSandboxAccountName("");
       toast({
         title: `Connected ${displayName} (Dev Sandbox)`,
-        description: "Encrypted token stored with AES-256-GCM."
+        description: "A labelled sandbox record was created; no provider account was linked."
       });
       await loadPlatforms();
     } catch (err) {
@@ -134,7 +111,11 @@ export default function PlatformsPage() {
   async function connectSandboxPaid(provider: string, displayName: string) {
     setWorking(true);
     try {
-      await apiFetch("/api/platforms", {
+      const result = await apiFetch<{
+        connected: boolean;
+        isSandbox: boolean;
+        message?: string;
+      }>("/api/platforms", {
         method: "POST",
         body: JSON.stringify({
           action: "CONNECT_ADS",
@@ -144,8 +125,12 @@ export default function PlatformsPage() {
           currency: "USD"
         })
       });
+      if (!result.connected || !result.isSandbox) {
+        throw new Error(result.message || "The sandbox ad account was not created.");
+      }
       toast({
-        title: `Connected ${displayName} Account`
+        title: `Connected ${displayName} Account (Dev Sandbox)`,
+        description: "A labelled sandbox record was created; no real ad account or spend was connected."
       });
       await loadPlatforms();
     } catch (err) {
@@ -180,7 +165,7 @@ export default function PlatformsPage() {
     <div>
       <PageHeader
         title="Connected Platforms & Capability Registry"
-        subtitle="Separated SocialPublishingProvider (10 organic channels) and AdvertisingProvider (7 paid ad platforms) with AES-256-GCM encrypted tokens."
+        subtitle="Provider capability catalog for organic social and paid advertising. Persisted credentials use AES-256-GCM; live account linking is not currently available."
       />
 
       <div className="mb-7 grid gap-6 lg:grid-cols-2">
@@ -270,16 +255,18 @@ export default function PlatformsPage() {
               Organic Publishing Adapters (SocialPublishingProvider)
             </h2>
             <p className="text-xs text-slate-500">
-              Official OAuth 2.0 + PKCE or clearly labeled Dev Sandbox accounts.
+              Live OAuth account linking is unavailable until server-side callback and token exchange are implemented. Sandbox records are never real provider accounts.
             </p>
           </div>
-          <input
-            type="text"
-            value={sandboxAccountName}
-            onChange={(e) => setSandboxAccountName(e.target.value)}
-            placeholder="Custom sandbox account label (optional)"
-            className="rounded-lg border border-slate-300 dark:border-[#242E3E] bg-slate-50 dark:bg-[#0C1017] px-3 py-1.5 text-xs"
-          />
+          {sandboxEnabled && (
+            <input
+              type="text"
+              value={sandboxAccountName}
+              onChange={(e) => setSandboxAccountName(e.target.value)}
+              placeholder="Custom sandbox account label (optional)"
+              className="rounded-lg border border-slate-300 dark:border-[#242E3E] bg-slate-50 dark:bg-[#0C1017] px-3 py-1.5 text-xs"
+            />
+          )}
         </div>
 
         <div className="grid gap-3 md:grid-cols-2">
@@ -305,24 +292,22 @@ export default function PlatformsPage() {
                 </p>
               </div>
               <div className="mt-3 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => startOAuthFlow(cap.provider)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-[#242E3E] px-2.5 py-1.5 text-[11px] font-semibold hover:border-emerald-500"
-                >
-                  OAuth 2.0 PKCE
-                  <ExternalLink className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  disabled={working}
-                  onClick={() =>
-                    connectSandboxOrganic(cap.provider, cap.displayName)
-                  }
-                  className="rounded-lg bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-500 hover:bg-emerald-500/25"
-                >
-                  + Connect Dev Sandbox
-                </button>
+                {sandboxEnabled ? (
+                  <button
+                    type="button"
+                    disabled={working}
+                    onClick={() =>
+                      connectSandboxOrganic(cap.provider, cap.displayName)
+                    }
+                    className="rounded-lg bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-500 hover:bg-emerald-500/25 disabled:opacity-50"
+                  >
+                    + Connect Dev Sandbox
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-slate-500">
+                    Sandbox disabled in this environment.
+                  </span>
+                )}
               </div>
             </div>
           ))}
@@ -334,7 +319,7 @@ export default function PlatformsPage() {
           Paid Advertising Adapters (AdvertisingProvider)
         </h2>
         <p className="text-xs text-slate-500 mb-4">
-          Dedicated ad-account hierarchy (Campaign → AdGroup → AdCreative → Ad).
+          Adapter catalog for the paid-ad hierarchy. Live account linking is unavailable until the server-side OAuth callback and token exchange are implemented; sandbox records never create real campaigns or spend.
         </p>
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
           {paidCaps.map((cap) => (
@@ -350,16 +335,22 @@ export default function PlatformsPage() {
                   </p>
                 )}
               </div>
-              <button
-                type="button"
-                disabled={working}
-                onClick={() =>
-                  connectSandboxPaid(cap.provider, cap.displayName)
-                }
-                className="mt-3 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-[11px] font-semibold text-emerald-500 hover:bg-emerald-500/25"
-              >
-                + Connect Sandbox Ad Account
-              </button>
+              {sandboxEnabled ? (
+                <button
+                  type="button"
+                  disabled={working}
+                  onClick={() =>
+                    connectSandboxPaid(cap.provider, cap.displayName)
+                  }
+                  className="mt-3 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-[11px] font-semibold text-emerald-500 hover:bg-emerald-500/25 disabled:opacity-50"
+                >
+                  + Connect Sandbox Ad Account
+                </button>
+              ) : (
+                <span className="mt-3 text-[11px] text-slate-500">
+                  Sandbox disabled in this environment.
+                </span>
+              )}
             </div>
           ))}
         </div>

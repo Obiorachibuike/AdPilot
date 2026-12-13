@@ -29,9 +29,13 @@ jobs:
     env:
       DATABASE_URL: postgresql://postgres:password@127.0.0.1:5433/adpilot
       DIRECT_DATABASE_URL: postgresql://postgres:password@127.0.0.1:5433/adpilot
-      APP_URL: http://127.0.0.1:3000
-      SESSION_SECRET: ci-session-secret-minimum-32-characters-long-2026
+      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
+      AUTH_SECRET: ci-session-secret-minimum-32-characters-long-2026
       ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      STORAGE_DRIVER: local
+      ALLOW_DEMO_SEED: "true"
+      SEED_OWNER_KEY: ci-owner-password-2026
+      SEED_EDITOR_KEY: ci-editor-password-2026
       ENABLE_SANDBOX_PROVIDERS: "true"
       PAYSTACK_WEBHOOK_SECRET: whsec_ci_paystack_secret
       STRIPE_WEBHOOK_SECRET: whsec_ci_stripe_secret
@@ -70,7 +74,7 @@ jobs:
 
       - name: Run Unit & Critical Integration Test Suite
         run: |
-          nohup npm run start > /tmp/next-ci.log 2>&1 &
+          nohup npm run dev > /tmp/next-ci.log 2>&1 &
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:3000/api/health > /dev/null; then
               break

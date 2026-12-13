@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { AppError } from "@/server/errors";
 
 export interface StoredObjectResult {
   driver: "local" | "cloudinary" | "s3";
@@ -10,25 +11,94 @@ export interface StoredObjectResult {
 
 const LOCAL_STORAGE_ROOT = path.resolve(process.cwd(), ".storage", "uploads");
 
-function getStorageDriver(): "local" | "cloudinary" | "s3" {
-  const configured = (process.env.STORAGE_DRIVER || "local").toLowerCase();
-  if (
-    configured === "cloudinary" &&
-    process.env.CLOUDINARY_CLOUD_NAME &&
-    process.env.CLOUDINARY_API_KEY &&
-    process.env.CLOUDINARY_API_SECRET
-  ) {
-    return "cloudinary";
+type StorageDriver = "local" | "cloudinary" | "s3";
+type S3UrlSetting = "S3_ENDPOINT" | "S3_PUBLIC_BASE_URL";
+
+function assertS3UrlSetting(key: S3UrlSetting): void {
+  const value = process.env[key]?.trim();
+  if (!value) return;
+
+  try {
+    const parsed = new URL(value);
+    const validProtocol = parsed.protocol === "https:" || parsed.protocol === "http:";
+    const valid =
+      validProtocol &&
+      Boolean(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.search &&
+      !parsed.hash &&
+      (process.env.NODE_ENV !== "production" || parsed.protocol === "https:");
+    if (valid) return;
+  } catch {
+    // Return the same safe configuration error for malformed values.
   }
-  if (
-    configured === "s3" &&
-    process.env.S3_BUCKET &&
-    process.env.S3_ACCESS_KEY_ID &&
-    process.env.S3_SECRET_ACCESS_KEY
-  ) {
-    return "s3";
+
+  throw new AppError({
+    statusCode: 503,
+    code: "STORAGE_CONFIGURATION_ERROR",
+    message: "Media uploads are unavailable because S3 URL configuration is invalid.",
+    resolution: `Set ${key} to a valid HTTP(S) storage URL without credentials, query, or fragment. Production URLs must use HTTPS.`,
+    details: { setting: key }
+  });
+}
+
+function getStorageDriver(): StorageDriver {
+  const configured = (process.env.STORAGE_DRIVER || "local").trim().toLowerCase();
+  if (configured !== "local" && configured !== "cloudinary" && configured !== "s3") {
+    throw new AppError({
+      statusCode: 503,
+      code: "STORAGE_CONFIGURATION_ERROR",
+      message: "Media uploads are unavailable because the configured storage driver is unsupported.",
+      resolution: "Choose STORAGE_DRIVER=cloudinary or STORAGE_DRIVER=s3 for production, or local for development."
+    });
   }
-  return "local";
+
+  if (configured === "local") {
+    if (process.env.NODE_ENV === "production") {
+      throw new AppError({
+        statusCode: 503,
+        code: "STORAGE_CONFIGURATION_ERROR",
+        message: "Media uploads are unavailable because local storage is ephemeral in production.",
+        resolution: "Configure persistent Cloudinary or S3-compatible storage before accepting media uploads."
+      });
+    }
+    return "local";
+  }
+
+  const requiredKeys =
+    configured === "cloudinary"
+      ? ["CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"]
+      : ["S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"];
+  const missingKeys = requiredKeys.filter((key) => !process.env[key]?.trim());
+
+  if (missingKeys.length > 0) {
+    throw new AppError({
+      statusCode: 503,
+      code: "STORAGE_CONFIGURATION_ERROR",
+      message: `Media uploads are unavailable because ${configured} storage is missing required configuration.`,
+      resolution: `Configure the required ${configured} storage variables and retry the upload.`,
+      details: { driver: configured, missingKeys }
+    });
+  }
+
+  if (configured === "s3") {
+    assertS3UrlSetting("S3_ENDPOINT");
+    assertS3UrlSetting("S3_PUBLIC_BASE_URL");
+  }
+
+  return configured;
+}
+
+function storageProviderFailure(provider: StorageDriver, cause: unknown): AppError {
+  return new AppError({
+    statusCode: 502,
+    code: "MEDIA_STORAGE_FAILED",
+    message: "The media file could not be persisted to the configured storage provider.",
+    resolution: "Check provider availability, credentials, permissions, and storage quota, then retry the upload.",
+    provider,
+    cause
+  });
 }
 
 function hmacSha256(key: Buffer | string, data: string): Buffer {
@@ -65,18 +135,62 @@ export async function putMediaBuffer(params: {
     form.append("folder", folder);
     form.append("signature", signature);
 
-    const res = await fetch(
-      `https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`,
-      { method: "POST", body: form }
-    );
-    if (!res.ok) {
-      throw new Error(`Cloudinary upload failed with HTTP ${res.status}`);
+    let res: Response;
+    try {
+      res = await fetch(
+        `https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`,
+        {
+          method: "POST",
+          body: form,
+          signal: AbortSignal.timeout(30_000)
+        }
+      );
+    } catch (error) {
+      throw storageProviderFailure("cloudinary", error);
     }
-    const json = (await res.json()) as { public_id: string; secure_url: string };
+    if (!res.ok) {
+      throw storageProviderFailure(
+        "cloudinary",
+        new Error(`Provider returned HTTP ${res.status}`)
+      );
+    }
+
+    let result: unknown;
+    try {
+      result = await res.json();
+    } catch (error) {
+      throw storageProviderFailure("cloudinary", error);
+    }
+    if (
+      typeof result !== "object" ||
+      result === null ||
+      typeof (result as Record<string, unknown>).public_id !== "string" ||
+      typeof (result as Record<string, unknown>).secure_url !== "string"
+    ) {
+      throw storageProviderFailure(
+        "cloudinary",
+        new Error("Provider returned an invalid upload result")
+      );
+    }
+
+    const json = result as { public_id: string; secure_url: string };
+    let publicUrl: URL;
+    try {
+      publicUrl = new URL(json.secure_url);
+    } catch (error) {
+      throw storageProviderFailure("cloudinary", error);
+    }
+    if (publicUrl.protocol !== "https:") {
+      throw storageProviderFailure(
+        "cloudinary",
+        new Error("Provider returned a non-HTTPS media URL")
+      );
+    }
+
     return {
       driver: "cloudinary",
       storageKey: json.public_id,
-      publicUrl: json.secure_url
+      publicUrl: publicUrl.toString()
     };
   }
 
@@ -86,8 +200,28 @@ export async function putMediaBuffer(params: {
     const accessKeyId = process.env.S3_ACCESS_KEY_ID!;
     const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY!;
     const endpoint =
-      process.env.S3_ENDPOINT || `https://${bucket}.s3.${region}.amazonaws.com`;
-    const objectUrl = new URL(`${endpoint.replace(/\/$/, "")}/${key}`);
+      process.env.S3_ENDPOINT?.trim() ||
+      `https://${bucket}.s3.${region}.amazonaws.com`;
+    let objectUrl: URL;
+    try {
+      objectUrl = new URL(`${endpoint.replace(/\/$/, "")}/${key}`);
+    } catch (error) {
+      throw new AppError({
+        statusCode: 503,
+        code: "STORAGE_CONFIGURATION_ERROR",
+        message: "Media uploads are unavailable because the S3 endpoint URL is invalid.",
+        resolution: "Set S3_ENDPOINT to a valid storage endpoint or leave it blank to use AWS S3.",
+        cause: error
+      });
+    }
+    if (process.env.NODE_ENV === "production" && objectUrl.protocol !== "https:") {
+      throw new AppError({
+        statusCode: 503,
+        code: "STORAGE_CONFIGURATION_ERROR",
+        message: "Media uploads are unavailable because production S3 storage must use HTTPS.",
+        resolution: "Configure an HTTPS S3-compatible endpoint."
+      });
+    }
 
     const now = new Date();
     const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
@@ -131,22 +265,31 @@ export async function putMediaBuffer(params: {
 
     const authorization = `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
-    const res = await fetch(objectUrl.toString(), {
-      method: "PUT",
-      headers: {
-        "Content-Type": params.mimeType,
-        "x-amz-content-sha256": payloadHash,
-        "x-amz-date": amzDate,
-        Authorization: authorization
-      },
-      body: new Uint8Array(params.buffer)
-    });
-
-    if (!res.ok) {
-      throw new Error(`S3 upload failed with HTTP ${res.status}`);
+    let res: Response;
+    try {
+      res = await fetch(objectUrl.toString(), {
+        method: "PUT",
+        headers: {
+          "Content-Type": params.mimeType,
+          "x-amz-content-sha256": payloadHash,
+          "x-amz-date": amzDate,
+          Authorization: authorization
+        },
+        body: new Uint8Array(params.buffer),
+        signal: AbortSignal.timeout(30_000)
+      });
+    } catch (error) {
+      throw storageProviderFailure("s3", error);
     }
 
-    const publicBase = process.env.S3_PUBLIC_BASE_URL;
+    if (!res.ok) {
+      throw storageProviderFailure(
+        "s3",
+        new Error(`Provider returned HTTP ${res.status}`)
+      );
+    }
+
+    const publicBase = process.env.S3_PUBLIC_BASE_URL?.trim();
     return {
       driver: "s3",
       storageKey: key,
@@ -157,8 +300,12 @@ export async function putMediaBuffer(params: {
   }
 
   const targetPath = path.join(LOCAL_STORAGE_ROOT, key);
-  await fs.mkdir(path.dirname(targetPath), { recursive: true });
-  await fs.writeFile(targetPath, params.buffer);
+  try {
+    await fs.mkdir(path.dirname(targetPath), { recursive: true });
+    await fs.writeFile(targetPath, params.buffer, { flag: "wx" });
+  } catch (error) {
+    throw storageProviderFailure("local", error);
+  }
   return {
     driver: "local",
     storageKey: key,

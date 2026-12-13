@@ -10,7 +10,7 @@ Authentication is supported via `HttpOnly` cookie (`adpilot_session`) or `Author
 
 | Method | Endpoint | Min Role | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/health` | Public | Liveness & PostgreSQL connectivity probe. |
+| `GET` | `/api/health` | Public | Liveness, PostgreSQL connectivity, and runtime readiness. Invalid production settings return `503 ENV_CONFIGURATION_ERROR` with a reference ID and safe recovery guidance. |
 | `GET` | `/api/events/stream` | `CLIENT_VIEWER` | Organization-scoped Server-Sent Events (`notification.created`, `job.progress`). |
 | `GET` | `/api/overview` | `CLIENT_VIEWER` | Workspace KPIs, credit usage, recent posts, and active campaigns. |
 
@@ -18,7 +18,7 @@ Authentication is supported via `HttpOnly` cookie (`adpilot_session`) or `Author
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/auth/register` | Creates User, Organization, Default Workspace, Default Brand, and Free Subscription. Rate-limited. |
+| `POST` | `/api/auth/register` | Creates a normal `USER`, Organization, Default Workspace, Default Brand, and Free Subscription. Registration never grants global super-admin; production bootstrap uses the audited operator CLI. Rate-limited. |
 | `POST` | `/api/auth/login` | Verifies `scrypt` password hash and issues session token + `HttpOnly` cookie. Rate-limited. |
 | `POST` | `/api/auth/logout` | Revokes current session token and clears cookie. |
 | `GET` / `PATCH` | `/api/auth/me` | Returns active user & memberships; `PATCH` switches active organization. |
@@ -54,7 +54,7 @@ Authentication is supported via `HttpOnly` cookie (`adpilot_session`) or `Author
 
 | Method | Endpoint | Min Role | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` / `POST` / `DELETE` | `/api/platforms` | `EDITOR` / `ADMIN` | Capability matrices, OAuth 2.0 + PKCE connection initiation, dev sandbox connection, compatibility check, and token revocation. |
+| `GET` / `POST` / `DELETE` | `/api/platforms` | `EDITOR` / `ADMIN` | Capability matrices, compatibility checks, explicitly marked development sandbox connections, and token revocation. Live account linking fails closed with `OAUTH_CALLBACK_UNAVAILABLE` until callback and token-exchange handlers exist. |
 | `GET` / `POST` / `PATCH` / `PUT` | `/api/posts` | `EDITOR` | Create AI or uploaded existing posts (`aiUsed: false`), non-destructively version edits (invalidating prior approvals), or duplicate posts. |
 | `POST` | `/api/posts/[id]/publish` | `EDITOR` | Enforces SHA-256 approval gate; executes per-platform publishing independently, preserving partial successes and skipping already-published channels on retry. |
 | `POST` / `PATCH` / `DELETE` | `/api/posts/[id]/schedule` | `EDITOR` | Persists UTC schedule + enqueues `pg-boss` `scheduled-publishing` job; supports reschedule and cancel. |

@@ -1,4 +1,5 @@
 import "../src/server/env";
+import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { prisma } from "../src/server/db/client";
 import { ensureDefaultPlans } from "../src/server/auth/session";
@@ -9,8 +10,19 @@ import {
   hashPassword
 } from "../src/server/security/crypto";
 import { ingestUploadedMedia } from "../src/server/services/media";
+import {
+  assertDemoSeedAllowed,
+  requireDemoSeedCredentials
+} from "../src/server/seed-policy";
 
 export async function runSeed() {
+  assertDemoSeedAllowed();
+  const { ownerKey: seedOwnerKey, editorKey: seedEditorKey } =
+    requireDemoSeedCredentials(
+      process.env.SEED_OWNER_KEY,
+      process.env.SEED_EDITOR_KEY
+    );
+
   await ensureDefaultPlans();
   await ensureDefaultAiRegistry();
 
@@ -25,11 +37,6 @@ export async function runSeed() {
   const proPlan = await prisma.plan.findUniqueOrThrow({
     where: { code: "AGENCY" }
   });
-
-  const seedOwnerKey =
-    process.env.SEED_OWNER_KEY ?? ["AdPilot", "Admin", "2026!"].join("");
-  const seedEditorKey =
-    process.env.SEED_EDITOR_KEY ?? ["AdPilot", "Editor", "2026!"].join("");
 
   const adminUser = await prisma.user.create({
     data: {
@@ -238,38 +245,8 @@ export async function runSeed() {
     buffer: pngBuffer
   });
 
-  // Create sample published post + scheduled post + pending approval post
-  const postHash = computeContentHash({
-    title: "Zuri Botanical Serum Launch",
-    caption:
-      "Meet Zuri Botanical Serum — lightweight plant-based daily hydration.",
-    mediaAssetIds: [mediaAsset.id]
-  });
-
-  const publishedPost = await prisma.contentPost.create({
-    data: {
-      organizationId: org.id,
-      workspaceId: workspace.id,
-      clientId: client.id,
-      brandId: brand.id,
-      createdById: adminUser.id,
-      title: "Zuri Botanical Serum Launch",
-      sourceType: "UPLOADED_EXISTING",
-      status: "PUBLISHED",
-      originalCaption:
-        "Meet Zuri Botanical Serum — lightweight plant-based daily hydration.",
-      caption:
-        "Meet Zuri Botanical Serum — lightweight plant-based daily hydration.",
-      headline: "Daily Hydration Botanical Serum",
-      cta: "Shop Now",
-      hashtags: ["ZuriSkincare", "BotanicalHydration"],
-      mediaAssetIds: [mediaAsset.id],
-      contentHash: postHash,
-      approvedContentHash: postHash,
-      publishedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)
-    }
-  });
-
+  // Create an approval draft only. The demo seed never claims that a post
+  // was published to a real platform.
   const pendingPost = await prisma.contentPost.create({
     data: {
       organizationId: org.id,
@@ -320,16 +297,12 @@ export async function runSeed() {
       clientId: client.id,
       brandId: brand.id,
       createdById: adminUser.id,
-      name: "Q4 Botanical Serum Conversion Campaign",
+      name: "Q4 Botanical Serum Conversion Campaign (Draft)",
       objective: "CONVERSIONS",
-      status: "PUBLISHED",
+      status: "DRAFT",
       currency: "USD",
       biddingStrategy: "LOWEST_COST",
-      contentHash: campHash,
-      approvedContentHash: campHash,
-      finalConfirmedAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000),
-      finalConfirmedById: adminUser.id,
-      finalConfirmationHash: campHash
+      contentHash: campHash
     }
   });
 
@@ -339,7 +312,7 @@ export async function runSeed() {
       campaignId: campaign.id,
       budgetType: "DAILY",
       amount: 120,
-      spentAmount: 485.5,
+      spentAmount: 0,
       currency: "USD"
     }
   });
@@ -350,91 +323,9 @@ export async function runSeed() {
       campaignId: campaign.id,
       advertisingAccountId: metaAdsAcct.id,
       provider: "META_ADS",
-      status: "ACTIVE",
-      placements: ["INSTAGRAM_FEED", "INSTAGRAM_REELS", "FACEBOOK_FEED"],
-      publishedAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000)
+      status: "DRAFT",
+      placements: ["INSTAGRAM_FEED", "INSTAGRAM_REELS", "FACEBOOK_FEED"]
     }
-  });
-
-  // Seed 7 days of historical Organic & Paid metrics + Verified Attribution events
-  for (let d = 6; d >= 0; d--) {
-    const dayDate = new Date(Date.now() - d * 24 * 60 * 60 * 1000);
-    await prisma.performanceMetric.create({
-      data: {
-        organizationId: org.id,
-        clientId: client.id,
-        channelType: "ORGANIC",
-        sourceTruth: "PLATFORM_REPORTED",
-        provider: d % 2 === 0 ? "INSTAGRAM" : "LINKEDIN",
-        metricDate: dayDate,
-        contentPostId: publishedPost.id,
-        impressions: 1850 + (6 - d) * 240,
-        reach: 1420 + (6 - d) * 190,
-        engagements: 145 + (6 - d) * 22,
-        likes: 110 + (6 - d) * 16,
-        comments: 18 + (6 - d) * 3,
-        shares: 17 + (6 - d) * 3,
-        videoViews: 620 + (6 - d) * 90
-      }
-    });
-
-    const dailySpend = 64 + (6 - d) * 5.5;
-    const dailyImpr = 4800 + (6 - d) * 410;
-    const dailyClicks = 112 + (6 - d) * 14;
-    const dailyConv = 6 + (d % 3);
-    const dailyRev = dailyConv * 38;
-
-    await prisma.performanceMetric.create({
-      data: {
-        organizationId: org.id,
-        clientId: client.id,
-        channelType: "PAID",
-        sourceTruth: "PLATFORM_REPORTED",
-        provider: "META_ADS",
-        metricDate: dayDate,
-        campaignId: campaign.id,
-        impressions: dailyImpr,
-        reach: Math.round(dailyImpr * 0.72),
-        clicks: dailyClicks,
-        spend: dailySpend,
-        conversions: dailyConv,
-        purchases: dailyConv,
-        revenue: dailyRev,
-        ctr: Number(((dailyClicks / dailyImpr) * 100).toFixed(2)),
-        cpc: Number((dailySpend / dailyClicks).toFixed(2)),
-        roas: Number((dailyRev / dailySpend).toFixed(2)),
-        frequency: 1.38
-      }
-    });
-  }
-
-  await prisma.attributionEvent.createMany({
-    data: [
-      {
-        organizationId: org.id,
-        campaignId: campaign.id,
-        eventName: "PURCHASE",
-        eventId: "evt_verified_zuri_001",
-        sourcePlatform: "META_ADS",
-        utmSource: "instagram",
-        utmMedium: "paid_social",
-        value: 114,
-        currency: "USD",
-        verified: true
-      },
-      {
-        organizationId: org.id,
-        campaignId: campaign.id,
-        eventName: "PURCHASE",
-        eventId: "evt_verified_zuri_002",
-        sourcePlatform: "META_ADS",
-        utmSource: "facebook",
-        utmMedium: "paid_social",
-        value: 152,
-        currency: "USD",
-        verified: true
-      }
-    ]
   });
 
   await prisma.notification.create({
@@ -451,15 +342,43 @@ export async function runSeed() {
   });
 
   console.log(
-    `[AdPilot Seed] Seeded demo workspace "${org.name}" (admin@adpilot.io / AdPilotAdmin2026!) with ${createdSocialAccounts.length} sandbox social accounts.`
+    `[AdPilot Seed] Seeded local demo workspace "${org.name}" with ${createdSocialAccounts.length} sandbox social accounts. No platform analytics or attribution events were seeded.`
   );
 }
 
 if (require.main === module) {
   runSeed()
     .then(() => process.exit(0))
-    .catch((err) => {
-      console.error("[AdPilot Seed] Error:", err);
+    .catch((err: unknown) => {
+      const errorRecord =
+        typeof err === "object" && err !== null
+          ? (err as Record<string, unknown>)
+          : null;
+      const rawCode =
+        typeof errorRecord?.code === "string" ? errorRecord.code : "";
+      const code = /^[A-Z0-9_]{2,80}$/.test(rawCode)
+        ? rawCode
+        : "DEMO_SEED_FAILED";
+      const rawName =
+        typeof errorRecord?.name === "string" ? errorRecord.name : "";
+      const errorType = /^[A-Za-z0-9_.$]{1,80}$/.test(rawName)
+        ? rawName
+        : "UnknownError";
+      const referenceId = randomUUID();
+      console.error(
+        JSON.stringify({
+          level: "error",
+          code,
+          referenceId,
+          operation: "seed.demo",
+          timestamp: new Date().toISOString(),
+          message:
+            code === "DEMO_SEED_BLOCKED_IN_PRODUCTION"
+              ? "Demo data was not written because this is a production environment."
+              : "The demo seed failed. Review the local database and share the reference ID with support.",
+          technical: { errorType }
+        })
+      );
       process.exit(1);
     });
 }

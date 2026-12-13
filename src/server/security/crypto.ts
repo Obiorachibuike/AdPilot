@@ -1,5 +1,6 @@
 import "@/server/env";
 import crypto from "node:crypto";
+import { AppError } from "@/server/errors";
 
 const SCRYPT_KEYLEN = 64;
 
@@ -26,8 +27,28 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 }
 
 function getEncryptionKeyBuffer(): Buffer {
+  const configuredKey = process.env.ENCRYPTION_KEY?.trim();
+  const isProduction = process.env.NODE_ENV === "production";
+
+  if (!configuredKey && isProduction) {
+    throw new AppError(
+      503,
+      "ENCRYPTION_KEY_MISSING",
+      "Credential encryption is unavailable until ENCRYPTION_KEY is configured."
+    );
+  }
+
+  if (configuredKey && isProduction && configuredKey.length < 32) {
+    throw new AppError(
+      503,
+      "ENCRYPTION_KEY_INVALID",
+      "Credential encryption is unavailable because ENCRYPTION_KEY is too short."
+    );
+  }
+
+  // This known fallback is restricted to non-production development and tests.
   const raw =
-    process.env.ENCRYPTION_KEY ||
+    configuredKey ??
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
   if (/^[0-9a-fA-F]{64}$/.test(raw)) {
     return Buffer.from(raw, "hex");

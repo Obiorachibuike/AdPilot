@@ -32,8 +32,10 @@ async function registerFreshUser(label: string) {
 }
 
 async function loginSeededAdmin() {
-  const seedOwnerKey =
-    process.env.SEED_OWNER_KEY ?? ["AdPilot", "Admin", "2026!"].join("");
+  const seedOwnerKey = process.env.SEED_OWNER_KEY?.trim();
+  if (!seedOwnerKey) {
+    throw new Error("Set SEED_OWNER_KEY to run the seeded super-admin integration tests.");
+  }
   const res = await fetch(`${BASE_URL}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
