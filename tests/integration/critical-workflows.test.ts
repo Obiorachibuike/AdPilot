@@ -229,7 +229,7 @@ describe("AdPilot 10 Critical Production Integration Tests", () => {
     });
     expect(pubRes.status).toBe(200);
     const pubJson = (await pubRes.json()) as { post: { status: string } };
-    expect(pubJson.post.status).toBe("PUBLISHED");
+    expect(pubJson.post.status).toBe("SANDBOX_SIMULATED");
   });
 
   it("Critical Test #4: preserves partial success when one platform fails and never duplicates succeeded posts on retry", async () => {
@@ -296,17 +296,17 @@ describe("AdPilot 10 Critical Production Integration Tests", () => {
         }>;
       };
     };
-    expect(firstJson.post.status).toBe("PARTIALLY_PUBLISHED");
+    expect(firstJson.post.status).toBe("SANDBOX_PARTIAL");
     const liFirst = firstJson.job.results.find(
       (r) => r.provider === "LINKEDIN"
     )!;
     const igFirst = firstJson.job.results.find(
       (r) => r.provider === "INSTAGRAM"
     )!;
-    expect(liFirst.status).toBe("SUCCESS");
-    expect(igFirst.status).toBe("FAILED");
+    expect(liFirst.status).toBe("SANDBOX_SIMULATED");
+    expect(igFirst.status).toBe("SANDBOX_FAILED");
 
-    // Retry publishing with a fresh idempotencyKey -> LinkedIn MUST be SKIPPED_ALREADY_PUBLISHED!
+    // Retry publishing with a fresh idempotencyKey -> LinkedIn MUST be SKIPPED_ALREADY_SIMULATED!
     const retryPub = await fetch(`${BASE_URL}/api/posts/${post.id}/publish`, {
       method: "POST",
       headers: authHeaders(user.sessionToken, orgId),
@@ -324,7 +324,7 @@ describe("AdPilot 10 Critical Production Integration Tests", () => {
     const liRetry = retryJson.job.results.find(
       (r) => r.provider === "LINKEDIN"
     )!;
-    expect(liRetry.status).toBe("SKIPPED_ALREADY_PUBLISHED");
+    expect(liRetry.status).toBe("SKIPPED_ALREADY_SIMULATED");
     expect(liRetry.externalId).toBe(liFirst.externalId);
   });
 
@@ -382,8 +382,157 @@ describe("AdPilot 10 Critical Production Integration Tests", () => {
     const updatedPost = await prisma.contentPost.findUnique({
       where: { id: post.id }
     });
-    expect(updatedSched?.status).toBe("COMPLETED");
-    expect(updatedPost?.status).toBe("PUBLISHED");
+    expect(updatedSched?.status).toBe("SANDBOX_SIMULATED");
+    expect(updatedPost?.status).toBe("SANDBOX_SIMULATED");
+  });
+
+  it("Critical Test #11: blocks direct, queued, and scheduled live publishing before creating jobs or schedules", async () => {
+    const user = await registerFreshUser("live-publish-block");
+    const orgId = user.organization.id;
+
+    await fetch(`${BASE_URL}/api/organizations`, {
+      method: "PATCH",
+      headers: authHeaders(user.sessionToken, orgId),
+      body: JSON.stringify({ requireApprovalForOrganic: false })
+    });
+
+    const connection = await prisma.socialConnection.create({
+      data: {
+        organizationId: orgId,
+        provider: "LINKEDIN",
+        status: "CONNECTED",
+        encryptedAccessToken: "not-a-provider-token",
+        scopes: [],
+        isSandbox: false
+      }
+    });
+    const account = await prisma.socialAccount.create({
+      data: {
+        organizationId: orgId,
+        socialConnectionId: connection.id,
+        provider: "LINKEDIN",
+        externalAccountId: `live-test-${Date.now()}`,
+        accountName: "Unverified live account"
+      }
+    });
+    const postRes = await fetch(`${BASE_URL}/api/posts`, {
+      method: "POST",
+      headers: authHeaders(user.sessionToken, orgId),
+      body: JSON.stringify({
+        title: "Live delivery must remain blocked",
+        sourceType: "UPLOADED_EXISTING",
+        aiUsed: false,
+        caption: "A prepared post for a fail-closed API test.",
+        socialAccountIds: [account.id]
+      })
+    });
+    expect(postRes.status).toBe(201);
+    const { post } = (await postRes.json()) as { post: { id: string } };
+
+    const directPublish = await fetch(
+      `${BASE_URL}/api/posts/${post.id}/publish`,
+      {
+        method: "POST",
+        headers: authHeaders(user.sessionToken, orgId)
+      }
+    );
+    expect(directPublish.status).toBe(503);
+    expect(
+      ((await directPublish.json()) as { error: { code: string } }).error.code
+    ).toBe("LIVE_SOCIAL_PUBLISHING_UNAVAILABLE");
+
+    const queuedPublish = await fetch(
+      `${BASE_URL}/api/posts/${post.id}/publish`,
+      {
+        method: "POST",
+        headers: authHeaders(user.sessionToken, orgId),
+        body: JSON.stringify({ backgroundQueue: true })
+      }
+    );
+    expect(queuedPublish.status).toBe(503);
+
+    const scheduleRes = await fetch(
+      `${BASE_URL}/api/posts/${post.id}/schedule`,
+      {
+        method: "POST",
+        headers: authHeaders(user.sessionToken, orgId),
+        body: JSON.stringify({
+          scheduledAt: new Date(Date.now() + 60_000).toISOString(),
+          timezone: "UTC",
+          recurrenceRule: "NONE"
+        })
+      }
+    );
+    expect(scheduleRes.status).toBe(503);
+
+    const storedPost = await prisma.contentPost.findUnique({
+      where: { id: post.id }
+    });
+    const storedSchedules = await prisma.publishingSchedule.findMany({
+      where: { organizationId: orgId, contentPostId: post.id }
+    });
+    const storedJobs = await prisma.publishingJob.findMany({
+      where: { organizationId: orgId, contentPostId: post.id }
+    });
+    expect(storedPost?.status).toBe("DRAFT");
+    expect(storedSchedules).toHaveLength(0);
+    expect(storedJobs).toHaveLength(0);
+  });
+
+  it("blocks API activation for a live advertising account before approval or provider calls", async () => {
+    const user = await registerFreshUser("live-campaign-block");
+    const orgId = user.organization.id;
+    const account = await prisma.advertisingAccount.create({
+      data: {
+        organizationId: orgId,
+        provider: "META_ADS",
+        externalAccountId: `live-campaign-test-${Date.now()}`,
+        accountName: "Unverified live ad account",
+        currency: "USD",
+        status: "ACTIVE",
+        encryptedAccessToken: "not-a-provider-token",
+        isSandbox: false
+      }
+    });
+
+    const createRes = await fetch(`${BASE_URL}/api/campaigns`, {
+      method: "POST",
+      headers: authHeaders(user.sessionToken, orgId),
+      body: JSON.stringify({
+        name: "Live activation remains blocked",
+        objective: "SALES",
+        budgetType: "DAILY",
+        budgetAmount: 50,
+        advertisingAccountIds: [account.id]
+      })
+    });
+    expect(createRes.status).toBe(201);
+    const { campaign } = (await createRes.json()) as {
+      campaign: { id: string; status: string };
+    };
+    expect(campaign.status).toBe("DRAFT");
+
+    const activateRes = await fetch(`${BASE_URL}/api/campaigns`, {
+      method: "PATCH",
+      headers: authHeaders(user.sessionToken, orgId),
+      body: JSON.stringify({ action: "ACTIVATE", campaignId: campaign.id })
+    });
+    expect(activateRes.status).toBe(503);
+    expect(
+      ((await activateRes.json()) as { error: { code: string } }).error.code
+    ).toBe("LIVE_AD_CAMPAIGN_ACTIVATION_UNAVAILABLE");
+
+    const storedCampaign = await prisma.campaign.findUnique({
+      where: { id: campaign.id }
+    });
+    const platformRows = await prisma.campaignPlatform.findMany({
+      where: { organizationId: orgId, campaignId: campaign.id },
+      include: { platformCampaignRef: true }
+    });
+    expect(storedCampaign?.status).toBe("DRAFT");
+    expect(platformRows).toHaveLength(1);
+    expect(platformRows[0]?.platformCampaignRef).toBeNull();
+    expect(platformRows[0]?.status).toBe("VALIDATED");
   });
 
   it("Critical Test #6: enforces strict multi-tenant isolation so Organization A cannot access Organization B data", async () => {
@@ -490,7 +639,7 @@ describe("AdPilot 10 Critical Production Integration Tests", () => {
     expect(goodRes.status).toBe(200);
   });
 
-  it("enforces Paid Campaign Two-Step Approval + Final Spend Confirmation + Instant Emergency Pause", async () => {
+  it("enforces paid-campaign approvals, records sandbox simulation, and does not claim a sandbox pause", async () => {
     const admin = await loginSeededAdmin();
     const orgId = admin.defaultOrganizationId;
 
@@ -590,8 +739,12 @@ describe("AdPilot 10 Critical Production Integration Tests", () => {
       })
     });
     expect(activateRes.status).toBe(200);
+    const activationJson = (await activateRes.json()) as {
+      campaign: { status: string };
+    };
+    expect(activationJson.campaign.status).toBe("SANDBOX_SIMULATED");
 
-    // Emergency Pause
+    // A sandbox plan has no external campaign to pause; do not claim an external action.
     const pauseRes = await fetch(`${BASE_URL}/api/campaigns`, {
       method: "PATCH",
       headers: authHeaders(admin.sessionToken, orgId),
@@ -601,11 +754,12 @@ describe("AdPilot 10 Critical Production Integration Tests", () => {
         reason: "Integration test emergency stop"
       })
     });
-    expect(pauseRes.status).toBe(200);
+    expect(pauseRes.status).toBe(409);
     const pauseJson = (await pauseRes.json()) as {
-      campaign: { status: string };
+      error: { code: string; message: string };
     };
-    expect(["PAUSED", "EMERGENCY_PAUSED"]).toContain(pauseJson.campaign.status);
+    expect(pauseJson.error.code).toBe("SANDBOX_CAMPAIGN_NOT_ACTIVE");
+    expect(pauseJson.error.message).toContain("local simulations");
   });
 
   it("renders real H.264 MP4 short-form videos via FFmpeg and exports separated CSV & PDF analytics", async () => {

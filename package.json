@@ -2,7 +2,7 @@
   "name": "adpilot",
   "version": "1.0.0",
   "private": true,
-  "description": "AdPilot — Production-grade AI Advertising Creation, Multi-Platform Publishing, and Paid Campaign Management SaaS",
+  "description": "AdPilot — AI-assisted ad creation, content preparation, and campaign planning workspace",
   "scripts": {
     "dev": "next dev --hostname 0.0.0.0 --port 3000",
     "build": "node scripts/prisma-generate.mjs && next build",
@@ -36,6 +36,7 @@
     "recharts": "^2.15.1",
     "sharp": "^0.35.6",
     "tailwind-merge": "^3.0.2",
+    "undici": "6.24.1",
     "zod": "^3.24.2"
   },
   "devDependencies": {

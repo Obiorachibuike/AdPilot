@@ -8,7 +8,7 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
     await page.goto("/");
     await expect(
       page.getByRole("heading", {
-        name: /Create ads\. Post everywhere\./i
+        name: /Create ads\. Prepare every channel\./i
       })
     ).toBeVisible();
     await expect(page.getByText("Transparent Subscription Plans")).toBeVisible();
@@ -39,10 +39,10 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
       page.getByRole("heading", { name: "Upload Existing Ad" })
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Schedule Post" })
+      page.getByRole("heading", { name: "Schedule Sandbox Test" })
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Launch Paid Campaign" })
+      page.getByRole("heading", { name: "Plan Paid Campaign" })
     ).toBeVisible();
 
     // 1. Test AI Ad Creation Engine + Side-by-Side Platform Adaptation
@@ -75,7 +75,7 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
     // 2. Test Existing Ad Upload WITHOUT AI Generation
     await page.getByRole("link", { name: "Existing Ads" }).click();
     await expect(
-      page.getByRole("heading", { name: "Upload & Publish Existing Ads" })
+      page.getByRole("heading", { name: "Upload Existing Ads" })
     ).toBeVisible();
 
     const pngBuffer = await sharp({
@@ -126,12 +126,12 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
       page.getByText("Verified First-Party Attribution")
     ).toBeVisible();
 
-    // 4. Test Conversational Agnes AI Assistant slide-over
-    await page.getByRole("button", { name: "Agnes AI Assistant" }).click();
+    // 4. Test the workspace-backed Marketing Assistant slide-over
+    await page.getByRole("button", { name: "Marketing Assistant" }).click();
     await expect(
-      page.getByRole("heading", { name: "Agnes AI Marketing Assistant" })
+      page.getByRole("heading", { name: "AdPilot Marketing Assistant" })
     ).toBeVisible();
-    await page.getByPlaceholder("Ask Agnes AI...").fill("Analyze my campaign");
+    await page.getByPlaceholder("Ask about your workspace...").fill("Analyze my campaign");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(
       page.getByText("Analyze my campaign", { exact: true })
@@ -143,7 +143,7 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
       page.getByRole("heading", { name: "AdPilot Administrator Console" })
     ).toBeVisible();
     await expect(
-      page.getByText("Active AI Orchestration Registry (Priority Ordered)")
+      page.getByText("Configured AI Provider Registry (Priority Ordered)")
     ).toBeVisible();
 
     await page.goto("/dashboard/platforms");

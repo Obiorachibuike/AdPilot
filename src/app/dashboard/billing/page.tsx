@@ -122,7 +122,7 @@ export default function BillingPage() {
     <div>
       <PageHeader
         title="Subscriptions, AI Credits & Payments"
-        subtitle="Paystack, Flutterwave, and Stripe supported. Subscription billing is strictly separated from your ad platform spend."
+        subtitle="Live payment availability depends on configured provider credentials. Subscription billing is separate from advertising platform spend."
         actions={
           <div className="flex items-center gap-2">
             <span className="text-xs text-slate-500">Payment Gateway:</span>

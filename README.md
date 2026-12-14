@@ -1,8 +1,8 @@
 # AdPilot
 
-> **"Create ads. Post everywhere. Grow effortlessly."**
+> **"Create ads. Prepare every channel. Review with confidence."**
 
-AdPilot is an AI-assisted advertising creation, multichannel publishing, and paid campaign management application built with **Next.js 15 App Router**, **React 19**, **TypeScript (strict)**, **Tailwind CSS**, **PostgreSQL**, **Prisma 7**, **pg-boss**, **Sharp**, and **FFmpeg**. Provider and platform adapters require real credentials and account approval before they can operate live.
+AdPilot is an AI-assisted ad-creation, content-preparation, campaign-planning, and recorded-analytics application built with **Next.js 15 App Router**, **React 19**, **TypeScript (strict)**, **Tailwind CSS**, **PostgreSQL**, **Prisma 7**, **pg-boss**, **Sharp**, and **FFmpeg**. Provider and platform adapters require real credentials and account approval before they can operate live.
 
 ---
 
@@ -10,19 +10,19 @@ AdPilot is an AI-assisted advertising creation, multichannel publishing, and pai
 
 1. **AI Ad Creation Engine (`/dashboard/create-ad`)**
    - Generate grounded, truthful multi-variation ad packages (headlines, primary copy, descriptions, CTAs, opening hooks, hashtags, visual concepts, and multi-scene short-form video storyboards) from a product name, description, SSRF-protected website URL, promotional offer, or plain instruction across 14 advertising categories.
-   - Orchestrated through **Agnes AI** as primary provider with dynamic admin-managed fallback routing to **OpenAI**, **Hugging Face**, or any OpenAI-compatible gateway. Never fabricates product claims, testimonials, or pricing.
+   - Runs as a tenant-scoped background job with idempotent retries, status polling, credit-ledger protection, and optional Sharp banner rendering. Configured provider adapters are attempted only when enabled, keyed, and marked healthy by an explicit endpoint test; remote provider/model attribution is returned only when its response passes the ad-package schema. Otherwise the app labels its deterministic grounded-template fallback. Provider account availability, commercial terms, and live credentials have not been independently verified; operators must verify them before enabling remote calls.
 
 
-2. **Existing Ad Upload & Publishing Preparation (`/dashboard/existing-ads`)**
-   - Upload finished images (`JPG`, `JPEG`, `PNG`, `WebP`, `GIF`) and videos (`MP4`, `MOV`) verified via binary magic bytes, then prepare and schedule posts without requiring AI generation. Real-world publishing is unavailable until live OAuth account linking is completed; only explicitly marked sandbox outcomes are testable here.
+2. **Existing Ad Upload & Content Preparation (`/dashboard/existing-ads`)**
+   - Upload finished images (`JPG`, `JPEG`, `PNG`, `WebP`, `GIF`) and videos (`MP4`, `MOV`) verified via binary magic bytes, then prepare drafts without requiring AI generation. One-time schedules are available only for explicitly enabled, connected sandbox destinations; live publishing and scheduling fail closed.
    - Optional non-destructive AI polish creates a separate `CreativeVersion` while keeping original uploaded assets and original copy untouched.
 
 3. **Organic & Paid Provider Adapter Catalog (`/dashboard/platforms`, `/dashboard/published`, `/dashboard/campaigns`)**
-   - Code includes organic and paid provider interfaces, capability checks, approval controls, schedules, and sandbox paths. Live social/paid account linking is currently unavailable: the previously declared callback paths have no handlers, and no token-exchange routes exist. Configured live linking fails closed with `OAUTH_CALLBACK_UNAVAILABLE`. Do not treat sandbox activity as live publishing or spend.
-   - Paid campaign and social posting workflows have local/sandbox implementations; live provider contracts, account permissions, API approvals, and campaign mutations have not been verified in this environment.
+   - Code includes organic and paid provider interfaces, capability checks, approval controls, and sandbox paths. Live social/paid account linking is currently unavailable: the previously declared callback paths have no handlers, and no token-exchange routes exist. Configured live linking fails closed with `OAUTH_CALLBACK_UNAVAILABLE`; publishing, scheduling, and campaign activation are also blocked for live destinations at both service and adapter boundaries.
+   - Sandbox post and campaign outcomes remain simulation-only. Live campaign pause/update and provider status checks are unavailable; use the platform's own controls to verify or change an existing live campaign. Do not treat sandbox activity as external delivery or spend.
 
 4. **UTC Scheduling & Dedicated Background Worker (`/dashboard/calendar`, `src/worker/index.ts`)**
-   - Schedules are persisted in UTC, rendered in the user's configured timezone, and executed by a dedicated Node.js `pg-boss` worker subscribing to 14 named queues with retries, exponential backoff, idempotency keys, and dead-letter queues (`*-dlq`).
+   - One-time sandbox schedules are persisted in UTC, rendered in the user's configured timezone, and processed by the dedicated Node.js `pg-boss` worker. Live schedules are rejected by the API, and the worker independently blocks legacy live schedules with a stable error code/reference. Sandbox runs never create external posts or recurring slots.
 
 5. **Creative Studio & Brand Identity Library (`/dashboard/creative-studio`, `/dashboard/brands`)**
    - High-speed synchronous banner rendering & multi-aspect-ratio image adaptation (`1:1`, `4:5`, `9:16`, `16:9`, `2:3`) powered by **Sharp**.
@@ -32,18 +32,18 @@ AdPilot is an AI-assisted advertising creation, multichannel publishing, and pai
    - Cryptographic SHA-256 snapshots lock approved content. Any material edit after approval automatically invalidates approval across UI, API, and background worker.
 
 7. **Separated Organic & Paid Analytics + AI Optimization (`/dashboard/analytics`)**
-   - Distinct Organic Content Analytics vs. Paid Advertising Analytics, separating platform-reported conversions from verified first-party attribution events, with **CSV** and **PDF** export.
+   - Distinct organic and paid reporting views, with **CSV** and **PDF** export. Imported, platform-reported, and first-party attribution data retain separate source labels; live provider feeds are not verified in this checkout.
 
 8. **Multi-Tenant Agency Workspaces, Billing & Super-Admin (`/dashboard/clients`, `/dashboard/team`, `/dashboard/billing`, `/admin`)**
    - Strict `Organization` / `Workspace` / `Client` isolation with 8 RBAC roles (`OWNER`, `ADMIN`, `APPROVER`, `CAMPAIGN_MANAGER`, `CONTENT_CREATOR`, `EDITOR`, `ANALYST`, `CLIENT_VIEWER`).
-   - Subscription plans (`Free`, `Starter`, `Professional`, `Agency`, `Enterprise`), AI credit metering, and cryptographically verified **Paystack**, **Flutterwave**, and **Stripe** webhooks.
+   - Subscription plans (`Free`, `Starter`, `Professional`, `Agency`, `Enterprise`), AI credit metering, and webhook-signature verification code for payment providers. Live checkout credentials and provider account status are not verified here.
    - Super-Admin console (`/admin`) for dynamic AI provider/model CRUD with AES-256-GCM encrypted API keys (zero hardcoded model names).
 
 ---
 
 ## Integration Status & Limitations
 
-Code-level adapters are not proof of an operational live integration. External AI, social, paid-ad, payment, and storage services require valid credentials, provider-side account access, and any required platform review. Specifically, this checkout has no server-side social or paid-ad OAuth callback/token-exchange route; the prior adapter-declared paths had no handlers, so live account linking is disabled with `OAUTH_CALLBACK_UNAVAILABLE`. Automated CI exercises local database flows and explicit sandbox adapters; it does not certify live provider contracts or account permissions. Do not treat sandbox posts, demo campaigns, or sample assets as published production results.
+Code-level adapters are not proof of an operational live integration. External AI, social, paid-ad, payment, and storage services require valid credentials, provider-side account access, and any required platform review. Specifically, this checkout has no server-side social or paid-ad OAuth callback/token-exchange route; the prior adapter-declared paths had no handlers, so live account linking is disabled with `OAUTH_CALLBACK_UNAVAILABLE`. Automated CI exercises local database flows and explicit sandbox adapters; it does not certify live provider contracts or account permissions. Sandbox simulations are non-production only and remain disabled in production even if `ENABLE_SANDBOX_PROVIDERS=true`. Do not treat sandbox posts, demo campaigns, or sample assets as published production results.
 
 This repository is the AdPilot baseline, not the complete AdLoom scope described in the implementation brief. Audio generation, 3D/VFX, long-form video repurposing, a general-purpose provider gateway, full product-reference accuracy checks, and the developer API/SDK remain unimplemented and must be delivered in separately verified phases.
 
@@ -62,9 +62,9 @@ This repository is the AdPilot baseline, not the complete AdLoom scope described
                 ▼                                      ▼
 ┌───────────────────────────────────┐  ┌───────────────────────────────┐
 │        PostgreSQL Database        │◄─┤  Dedicated Node.js Worker     │
-│  • 48 normalized relational +     │  │  (src/worker/index.ts)        │
+│  • 49 normalized relational +     │  │  (src/worker/index.ts)        │
 │    JSONB tables                   │  │  • 14 named pg-boss queues    │
-│  • pg-boss persistent job tables  │  │  • Scheduled UTC publishing   │
+│  • pg-boss persistent job tables  │  │  • One-time sandbox schedules │
 │  • AES-256-GCM encrypted secrets  │  │  • FFmpeg video transcoding   │
 └───────────────────────────────────┘  └───────────────────────────────┘
 ```

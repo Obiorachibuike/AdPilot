@@ -109,8 +109,8 @@ export async function ensureDefaultPlans(): Promise<void> {
       allowAgencyClients: false,
       trialDays: 0,
       features: [
-        "Upload & publish existing ads without AI",
-        "Up to 3 connected social accounts",
+        "Upload existing ads and prepare drafts without mandatory AI",
+        "Manage up to 3 social account records",
         "25 monthly AI credits (strictly capped)",
         "Visual content scheduling calendar"
       ]
@@ -134,10 +134,10 @@ export async function ensureDefaultPlans(): Promise<void> {
       allowAgencyClients: false,
       trialDays: 14,
       features: [
-        "One-click multi-platform publishing",
+        "Channel-specific creative adaptation and scheduling",
         "250 monthly AI credits",
         "Creative Studio image & video tools",
-        "Paid campaign launch & reporting"
+        "Paid campaign preparation and recorded reporting"
       ]
     },
     {

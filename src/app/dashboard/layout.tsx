@@ -119,7 +119,7 @@ export default function DashboardLayout({
   >([
     {
       role: "assistant",
-      text: "Hello! I'm Agnes, your AI Marketing Assistant. Ask me to draft an ad, adapt your media for TikTok & Instagram, plan next week's schedule, or inspect campaign performance. Every action I prepare respects your approval policy."
+      text: "Hello! I'm your AdPilot Marketing Assistant. I can summarize recorded workspace metrics, explain available workflows, and direct you to the right tools. I do not publish posts, change campaigns, or generate ad copy directly in this chat."
     }
   ]);
 
@@ -425,7 +425,7 @@ export default function DashboardLayout({
               <Menu className="h-4 w-4" />
             </button>
             <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500">
-              <span>Create ads. Post everywhere. Grow effortlessly.</span>
+              <span>Create ads. Prepare every channel. Review with confidence.</span>
             </div>
           </div>
 
@@ -436,7 +436,7 @@ export default function DashboardLayout({
               className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
             >
               <MessageSquare className="h-3.5 w-3.5" />
-              Agnes AI Assistant
+              Marketing Assistant
             </button>
 
             <div className="relative">
@@ -560,10 +560,10 @@ export default function DashboardLayout({
                 <Sparkles className="h-4 w-4 text-emerald-500" />
                 <div>
                   <h3 className="text-sm font-semibold">
-                    Agnes AI Marketing Assistant
+                    AdPilot Marketing Assistant
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Context-aware; never bypasses approval gates
+                    Workspace-backed workflow guidance; no autonomous actions
                   </p>
                 </div>
               </div>
@@ -622,7 +622,7 @@ export default function DashboardLayout({
                   type="text"
                   value={assistantInput}
                   onChange={(e) => setAssistantInput(e.target.value)}
-                  placeholder="Ask Agnes AI..."
+                  placeholder="Ask about your workspace..."
                   className="flex-1 rounded-lg border border-slate-300 dark:border-[#242E3E] bg-slate-50 dark:bg-[#090B0E] px-3 py-2 text-xs focus:border-emerald-500 focus:outline-none"
                 />
                 <button

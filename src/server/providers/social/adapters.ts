@@ -19,13 +19,11 @@ import type {
   ValidationResult
 } from "@/server/providers/social/types";
 import { generatePkcePair } from "@/server/security/crypto";
-
-function isSandboxAllowed(): boolean {
-  return (
-    process.env.NODE_ENV === "test" ||
-    process.env.ENABLE_SANDBOX_PROVIDERS === "true"
-  );
-}
+import {
+  isSandboxProviderSimulationEnabled,
+  liveSocialIntegrationUnavailable,
+  liveSocialPublishingUnavailable
+} from "@/server/providers/integration-safety";
 
 abstract class BaseSocialPublishingAdapter implements SocialPublishingProvider {
   abstract readonly providerKey: SocialProviderKey;
@@ -42,7 +40,7 @@ abstract class BaseSocialPublishingAdapter implements SocialPublishingProvider {
     const pkce = generatePkcePair();
 
     if (params?.sandbox) {
-      if (!isSandboxAllowed()) {
+      if (!isSandboxProviderSimulationEnabled()) {
         return {
           provider: this.providerKey,
           connected: false,
@@ -156,35 +154,32 @@ abstract class BaseSocialPublishingAdapter implements SocialPublishingProvider {
 
   async uploadMedia(
     asset: MediaAssetInput,
-    accessToken: string,
+    _accessToken: string,
     isSandbox = false
   ): Promise<UploadedMedia> {
-    if (isSandbox && isSandboxAllowed()) {
-      return {
-        externalMediaId: `sbx_media_${this.providerKey.toLowerCase()}_${asset.id.slice(0, 10)}`,
-        provider: this.providerKey,
-        status: "READY"
-      };
+    if (!isSandbox) {
+      throw liveSocialIntegrationUnavailable(this.providerKey, "media upload");
+    }
+    if (!isSandboxProviderSimulationEnabled()) {
+      throw new AppError(
+        503,
+        "SANDBOX_DISABLED_IN_PRODUCTION",
+        "Sandbox media simulation is disabled in this environment."
+      );
     }
 
-    return this.uploadMediaLive(asset, accessToken);
-  }
-
-  protected async uploadMediaLive(
-    asset: MediaAssetInput,
-    accessToken: string
-  ): Promise<UploadedMedia> {
-    if (!accessToken) {
-      throw new Error(`Missing OAuth access token for ${this.providerKey}`);
-    }
     return {
-      externalMediaId: `${this.providerKey.toLowerCase()}_asset_${asset.id}`,
+      externalMediaId: `sbx_media_${this.providerKey.toLowerCase()}_${asset.id.slice(0, 10)}`,
       provider: this.providerKey,
       status: "READY"
     };
   }
 
   async publishPost(post: UnifiedPost): Promise<PublishResult> {
+    if (!post.isSandbox) {
+      throw liveSocialPublishingUnavailable(this.providerKey);
+    }
+
     const validation = await this.validatePost(post);
     if (!validation.valid) {
       return {
@@ -196,7 +191,7 @@ abstract class BaseSocialPublishingAdapter implements SocialPublishingProvider {
     }
 
     if (post.isSandbox) {
-      if (!isSandboxAllowed()) {
+      if (!isSandboxProviderSimulationEnabled()) {
         return {
           success: false,
           provider: this.providerKey,
@@ -213,8 +208,8 @@ abstract class BaseSocialPublishingAdapter implements SocialPublishingProvider {
         return {
           success: false,
           provider: this.providerKey,
-          errorCode: "PROVIDER_REMOTE_ERROR",
-          errorMessage: `${SOCIAL_CAPABILITY_REGISTRY[this.providerKey].displayName} API rejected request during delivery.`
+          errorCode: "SANDBOX_SIMULATION_FAILED",
+          errorMessage: `The ${SOCIAL_CAPABILITY_REGISTRY[this.providerKey].displayName} sandbox simulation was configured to fail; no external platform delivery was attempted.`
         };
       }
 
@@ -240,24 +235,20 @@ abstract class BaseSocialPublishingAdapter implements SocialPublishingProvider {
       };
     }
 
-    return this.publishPostLive(post);
+    throw liveSocialPublishingUnavailable(this.providerKey);
   }
 
   protected abstract publishPostLive(post: UnifiedPost): Promise<PublishResult>;
 
-  async schedulePost(post: UnifiedPost): Promise<ScheduleResult> {
-    const cap = SOCIAL_CAPABILITY_REGISTRY[this.providerKey];
-    const scheduledFor =
-      post.scheduledAt ?? new Date(Date.now() + 3600 * 1000);
-    return {
-      scheduled: true,
-      provider: this.providerKey,
-      mode:
-        cap.supportsNativeScheduling && !post.isSandbox
-          ? "NATIVE_API"
-          : "ADPILOT_PERSISTENT_WORKER",
-      scheduledFor
-    };
+  async schedulePost(_post: UnifiedPost): Promise<ScheduleResult> {
+    throw new AppError({
+      statusCode: 501,
+      code: "SOCIAL_SCHEDULE_ADAPTER_UNAVAILABLE",
+      message:
+        "Provider-native scheduling is not implemented. Use AdPilot's server-side schedule service, which applies destination safety checks.",
+      resolution:
+        "Create schedules through the authenticated AdPilot schedule API. Live dispatch remains disabled until verified."
+    });
   }
 
   async getPostStatus(
@@ -265,18 +256,21 @@ abstract class BaseSocialPublishingAdapter implements SocialPublishingProvider {
     _accessToken?: string,
     isSandbox?: boolean
   ): Promise<PostStatus> {
-    if (isSandbox && isSandboxAllowed()) {
+    if (isSandbox) {
+      if (!isSandboxProviderSimulationEnabled()) {
+        throw new AppError(
+          503,
+          "SANDBOX_DISABLED_IN_PRODUCTION",
+          "Sandbox status simulation is disabled in this environment."
+        );
+      }
       return {
         externalPostId: id,
-        status: "PUBLISHED",
+        status: "SANDBOX_SIMULATED",
         checkedAt: new Date()
       };
     }
-    return {
-      externalPostId: id,
-      status: "PUBLISHED",
-      checkedAt: new Date()
-    };
+    throw liveSocialIntegrationUnavailable(this.providerKey, "post status checks");
   }
 
   async deleteOrCancelPost(
@@ -284,13 +278,27 @@ abstract class BaseSocialPublishingAdapter implements SocialPublishingProvider {
     _accessToken?: string,
     isSandbox?: boolean
   ): Promise<void> {
-    if (isSandbox && isSandboxAllowed()) {
-      return;
+    if (isSandbox && isSandboxProviderSimulationEnabled()) return;
+    if (isSandbox) {
+      throw new AppError(
+        503,
+        "SANDBOX_DISABLED_IN_PRODUCTION",
+        "Sandbox delete/cancel simulation is disabled in this environment."
+      );
     }
+    throw liveSocialIntegrationUnavailable(this.providerKey, "delete/cancel");
   }
 
-  async disconnect(_accessToken?: string, _isSandbox?: boolean): Promise<void> {
-    return;
+  async disconnect(_accessToken?: string, isSandbox?: boolean): Promise<void> {
+    if (isSandbox && isSandboxProviderSimulationEnabled()) return;
+    if (isSandbox) {
+      throw new AppError(
+        503,
+        "SANDBOX_DISABLED_IN_PRODUCTION",
+        "Sandbox disconnect simulation is disabled in this environment."
+      );
+    }
+    throw liveSocialIntegrationUnavailable(this.providerKey, "disconnect");
   }
 
   async getAccounts(
@@ -298,7 +306,14 @@ abstract class BaseSocialPublishingAdapter implements SocialPublishingProvider {
     isSandbox?: boolean
   ): Promise<SocialAccountInfo[]> {
     const cap = SOCIAL_CAPABILITY_REGISTRY[this.providerKey];
-    if (isSandbox && isSandboxAllowed()) {
+    if (isSandbox) {
+      if (!isSandboxProviderSimulationEnabled()) {
+        throw new AppError(
+          503,
+          "SANDBOX_DISABLED_IN_PRODUCTION",
+          "Sandbox account discovery is disabled in this environment."
+        );
+      }
       const slug = this.providerKey.toLowerCase();
       return [
         {
@@ -309,12 +324,11 @@ abstract class BaseSocialPublishingAdapter implements SocialPublishingProvider {
         }
       ];
     }
-    if (!accessToken) {
-      throw new Error(
-        `Cannot discover live ${cap.displayName} accounts without a valid OAuth access token.`
-      );
-    }
-    return this.getAccountsLive(accessToken);
+    void accessToken;
+    throw liveSocialIntegrationUnavailable(
+      this.providerKey,
+      "live account discovery"
+    );
   }
 
   protected async getAccountsLive(

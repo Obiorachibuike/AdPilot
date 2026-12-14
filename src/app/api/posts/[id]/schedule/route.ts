@@ -4,10 +4,13 @@ import { prisma } from "@/server/db/client";
 import { resolveAuthorizedOrgRequest } from "@/server/auth/request-org";
 import { AppError, handleApiError } from "@/server/errors";
 import { enqueuePersistentJob } from "@/server/queue/boss";
-import { scheduleOrganicContentPost } from "@/server/services/publishing";
+import {
+  assertOrganicPostSandboxPublishingAllowed,
+  scheduleOrganicContentPost
+} from "@/server/services/publishing";
 
 const ScheduleSchema = z.object({
-  scheduledAt: z.string().min(10),
+  scheduledAt: z.string().datetime(),
   timezone: z.string().default("UTC"),
   recurrenceRule: z.enum(["NONE", "WEEKLY"]).optional()
 });
@@ -65,11 +68,16 @@ export async function PATCH(
     const body = z
       .object({
         scheduleId: z.string(),
-        scheduledAt: z.string(),
+        scheduledAt: z.string().datetime(),
         timezone: z.string().optional()
       })
       .parse(await req.json());
     const { organizationId } = await resolveAuthorizedOrgRequest(req, "EDITOR");
+
+    await assertOrganicPostSandboxPublishingAllowed({
+      organizationId,
+      contentPostId: id
+    });
 
     const existing = await prisma.publishingSchedule.findFirst({
       where: {
@@ -81,6 +89,13 @@ export async function PATCH(
     });
     if (!existing) {
       throw new AppError(404, "SCHEDULE_NOT_FOUND", "Active schedule not found");
+    }
+    if (existing.recurrenceRule) {
+      throw new AppError(
+        409,
+        "SANDBOX_RECURRENCE_UNAVAILABLE",
+        "Recurring schedules are disabled. Cancel this schedule and create a one-time sandbox test instead."
+      );
     }
 
     const nextUtc = new Date(body.scheduledAt);

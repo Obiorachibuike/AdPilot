@@ -34,6 +34,7 @@ model User {
   notifications       Notification[]
   auditLogs           AuditLog[]
   usageRecords        UsageRecord[]
+  generationJobs     GenerationJob[]       @relation("GenerationJobCreator")
 
   @@index([systemRole])
 }
@@ -84,6 +85,7 @@ model Organization {
   advertisements            Advertisement[]
   adCreatives               AdCreative[]
   creativeGenerations       CreativeGeneration[]
+  generationJobs            GenerationJob[]
   creativeVersions          CreativeVersion[]
   contentPosts              ContentPost[]
   contentPostPlatforms      ContentPostPlatform[]
@@ -217,6 +219,7 @@ model Brand {
   advertisements      Advertisement[]
   adCreatives         AdCreative[]
   creativeGenerations CreativeGeneration[]
+  generationJobs      GenerationJob[]
   contentPosts        ContentPost[]
   mediaAssets         MediaAsset[]
   trackingIntegrations TrackingIntegration[]
@@ -360,7 +363,7 @@ model Campaign {
   createdById             String
   name                    String
   objective               String                       // AWARENESS | TRAFFIC | ENGAGEMENT | LEADS | SALES | APP_INSTALLS | VIDEO_VIEWS | MESSAGES | CONVERSIONS
-  status                  String                       @default("DRAFT")
+  status                  String                       @default("DRAFT") // DRAFT | PENDING_APPROVAL | APPROVED | SANDBOX_SIMULATED | SANDBOX_PARTIAL | SANDBOX_FAILED | PUBLISHED | ACTIVE | PAUSED | FAILED
   currency                String                       @default("USD")
   startDate               DateTime?
   endDate                 DateTime?
@@ -405,7 +408,7 @@ model CampaignPlatform {
   campaignId           String
   advertisingAccountId String
   provider             String
-  status               String                     @default("DRAFT") // DRAFT | VALIDATED | PUBLISHING | ACTIVE | PAUSED | FAILED
+  status               String                     @default("DRAFT") // DRAFT | VALIDATED | PUBLISHING | ACTIVE | SANDBOX_SIMULATED | SANDBOX_FAILED | PAUSED | FAILED
   placements           String[]
   platformConfig       Json?
   validationErrors     Json?
@@ -497,6 +500,7 @@ model Advertisement {
   brandId             String?
   campaignId          String?
   adGroupId           String?
+  generationJobId     String?              @unique
   createdById         String
   title               String
   sourceType          String               @default("AI_GENERATED") // AI_GENERATED | UPLOADED_EXISTING | HYBRID
@@ -532,6 +536,7 @@ model Advertisement {
   brand               Brand?               @relation(fields: [brandId], references: [id], onDelete: SetNull)
   campaign            Campaign?            @relation(fields: [campaignId], references: [id], onDelete: SetNull)
   adGroup             AdGroup?             @relation(fields: [adGroupId], references: [id], onDelete: SetNull)
+  generationJob       GenerationJob?       @relation("GenerationJobAdvertisement", fields: [generationJobId], references: [id], onDelete: SetNull)
   createdBy           User                 @relation("AdvertisementCreator", fields: [createdById], references: [id])
   creatives           AdCreative[]
   generations         CreativeGeneration[]
@@ -549,6 +554,7 @@ model AdCreative {
   advertisementId    String?
   brandId            String?
   mediaAssetId       String?
+  generationJobId    String?             @unique
   name               String
   creativeType       String              @default("IMAGE") // IMAGE | VIDEO | CAROUSEL | STORY | REEL | BANNER
   format             String              @default("SQUARE")
@@ -570,6 +576,7 @@ model AdCreative {
   advertisement      Advertisement?      @relation(fields: [advertisementId], references: [id], onDelete: SetNull)
   brand              Brand?              @relation(fields: [brandId], references: [id], onDelete: SetNull)
   mediaAsset         MediaAsset?         @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+  generationJob      GenerationJob?      @relation("GenerationJobAdCreative", fields: [generationJobId], references: [id], onDelete: SetNull)
   versions           CreativeVersion[]
   performanceMetrics PerformanceMetric[]
 
@@ -577,9 +584,44 @@ model AdCreative {
   @@index([advertisementId])
 }
 
+model GenerationJob {
+  id                    String              @id @default(cuid())
+  organizationId        String
+  createdById           String
+  brandId               String?
+  operation             String              @default("AD_CREATION")
+  status                String              @default("QUEUED") // QUEUED | RUNNING | RETRYING | SUCCEEDED | FAILED
+  progress              Int                 @default(0)
+  idempotencyKey        String?
+  inputHash             String
+  inputPayload          Json
+  resultPayload         Json?
+  errorCode             String?
+  errorReferenceId      String?
+  errorMessage          String?
+  pgBossJobId           String?
+  attemptCount          Int                 @default(0)
+  startedAt             DateTime?
+  completedAt           DateTime?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  organization          Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy             User                @relation("GenerationJobCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  brand                 Brand?              @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  advertisement         Advertisement?      @relation("GenerationJobAdvertisement")
+  adCreative            AdCreative?         @relation("GenerationJobAdCreative")
+  creativeGeneration    CreativeGeneration? @relation("GenerationJobCreativeGeneration")
+  renderedAsset         MediaAsset?         @relation("GenerationJobRenderedAsset")
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, status, createdAt])
+  @@index([createdById, status])
+}
+
 model CreativeGeneration {
   id              String         @id @default(cuid())
   organizationId  String
+  generationJobId String?        @unique
   advertisementId String?
   brandId         String?
   aiProviderId    String?
@@ -588,12 +630,14 @@ model CreativeGeneration {
   promptInput     Json
   outputPayload   Json
   generationType  String         // AD_COPY | IMAGE_CONCEPT | IMAGE_RENDER | VIDEO_SCRIPT | STORYBOARD | ADAPTATION | ASSISTANT
+  generationSource String        @default("UNSPECIFIED") // REMOTE_PROVIDER | LOCAL_GROUNDED_TEMPLATE | UNSPECIFIED
   variationsCount Int            @default(1)
   tokensUsed      Int            @default(0)
   estimatedCost   Decimal        @default(0.000000) @db.Decimal(18, 6)
   status          String         @default("COMPLETED")
   createdAt       DateTime       @default(now())
   organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  generationJob   GenerationJob? @relation("GenerationJobCreativeGeneration", fields: [generationJobId], references: [id], onDelete: SetNull)
   advertisement   Advertisement? @relation(fields: [advertisementId], references: [id], onDelete: SetNull)
   brand           Brand?         @relation(fields: [brandId], references: [id], onDelete: SetNull)
   aiProvider      AIProvider?    @relation(fields: [aiProviderId], references: [id], onDelete: SetNull)
@@ -642,7 +686,7 @@ model ContentPost {
   createdById         String
   title               String
   sourceType          String                       @default("UPLOADED_EXISTING") // UPLOADED_EXISTING | AI_GENERATED | STUDIO_CREATED
-  status              String                       @default("DRAFT") // DRAFT | PENDING_APPROVAL | APPROVED | REJECTED | SCHEDULED | PUBLISHING | PUBLISHED | PARTIALLY_PUBLISHED | FAILED
+  status              String                       @default("DRAFT") // DRAFT | PENDING_APPROVAL | APPROVED | REJECTED | SCHEDULED | PUBLISHING | PUBLISHED | PARTIALLY_PUBLISHED | SANDBOX_SIMULATED | SANDBOX_PARTIAL | SANDBOX_FAILED | FAILED
   originalCaption     String
   originalHeadline    String?
   caption             String
@@ -692,7 +736,7 @@ model ContentPostPlatform {
   adaptedHashtags     String[]
   adaptedMediaAssetId String?
   aspectRatio         String?
-  status              String                 @default("PENDING") // PENDING | VALIDATED | SCHEDULED | PUBLISHING | PUBLISHED | FAILED | SKIPPED
+  status              String                 @default("PENDING") // PENDING | VALIDATED | SCHEDULED | PUBLISHING | PUBLISHED | SANDBOX_SIMULATED | SANDBOX_FAILED | FAILED | SKIPPED
   validationWarnings  Json?
   errorMessage        String?
   publishedAt         DateTime?
@@ -712,6 +756,7 @@ model ContentPostPlatform {
 model MediaAsset {
   id                  String                @id @default(cuid())
   organizationId      String
+  generationJobId     String?               @unique
   workspaceId         String?
   clientId            String?
   brandId             String?
@@ -739,6 +784,7 @@ model MediaAsset {
   createdAt           DateTime              @default(now())
   updatedAt           DateTime              @updatedAt
   organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  generationJob       GenerationJob?        @relation("GenerationJobRenderedAsset", fields: [generationJobId], references: [id], onDelete: SetNull)
   workspace           Workspace?            @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
   client              Client?               @relation(fields: [clientId], references: [id], onDelete: SetNull)
   brand               Brand?                @relation(fields: [brandId], references: [id], onDelete: SetNull)
@@ -762,7 +808,7 @@ model PublishingJob {
   queueName      String
   pgBossJobId    String?
   idempotencyKey String             @unique
-  status         String             @default("QUEUED") // QUEUED | RUNNING | COMPLETED | PARTIAL_FAILURE | FAILED | CANCELLED | DEAD_LETTER
+  status         String             @default("QUEUED") // QUEUED | RUNNING | COMPLETED | PARTIAL_FAILURE | SANDBOX_SIMULATED | SANDBOX_PARTIAL | SANDBOX_FAILED | FAILED | CANCELLED | DEAD_LETTER
   attempts       Int                @default(0)
   maxAttempts    Int                @default(3)
   progress       Int                @default(0)
@@ -792,7 +838,7 @@ model PublishingResult {
   campaignPlatformId    String?
   provider              String
   accountId             String
-  status                String               // SUCCESS | FAILED | SKIPPED_ALREADY_PUBLISHED
+  status                String               // SUCCESS | SANDBOX_SIMULATED | SANDBOX_FAILED | FAILED | SKIPPED_ALREADY_PUBLISHED | SKIPPED_ALREADY_SIMULATED
   externalId            String?
   externalUrl           String?
   requestSnapshot       Json?
@@ -819,11 +865,13 @@ model PublishingSchedule {
   scheduledAt    DateTime     // Stored strictly in UTC
   timezone       String       @default("UTC")
   recurrenceRule String?
-  status         String       @default("ACTIVE") // ACTIVE | EXECUTING | COMPLETED | CANCELLED | FAILED
-  pgBossJobId    String?
-  executedAt     DateTime?
-  cancelledAt    DateTime?
-  createdAt      DateTime     @default(now())
+  status         String       @default("ACTIVE") // ACTIVE | EXECUTING | COMPLETED | PARTIALLY_PUBLISHED | SANDBOX_SIMULATED | SANDBOX_PARTIAL | SANDBOX_FAILED | CANCELLED | FAILED
+  pgBossJobId      String?
+  executedAt       DateTime?
+  cancelledAt      DateTime?
+  lastErrorCode    String?
+  errorReferenceId String?
+  createdAt        DateTime       @default(now())
   updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   contentPost    ContentPost  @relation(fields: [contentPostId], references: [id], onDelete: Cascade)
@@ -900,7 +948,7 @@ model PlatformPostReference {
   externalPostId        String
   externalUrl           String?
   platformStatus        String              @default("PUBLISHED")
-  publishedAt           DateTime            @default(now())
+  publishedAt           DateTime?           @default(now())
   deletedAt             DateTime?
   rawMetadata           Json?
   createdAt             DateTime            @default(now())
@@ -925,7 +973,7 @@ model PlatformCampaignReference {
   externalAdGroupIds   String[]
   externalAdIds        String[]
   platformStatus       String             @default("ACTIVE")
-  activatedAt          DateTime           @default(now())
+  activatedAt          DateTime?          @default(now())
   pausedAt             DateTime?
   rawMetadata          Json?
   createdAt            DateTime           @default(now())
@@ -1143,6 +1191,7 @@ model UsageRecord {
   quantity       Int           @default(1)
   unit           String        @default("count")
   creditsCharged Int           @default(0)
+  idempotencyKey String?
   unitCostUsd    Decimal       @default(0.000000) @db.Decimal(18, 6)
   metadata       Json?
   recordedAt     DateTime      @default(now())
@@ -1150,6 +1199,7 @@ model UsageRecord {
   subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
   user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
 
+  @@unique([organizationId, idempotencyKey])
   @@index([organizationId, category, recordedAt])
 }
 
@@ -1291,7 +1341,7 @@ model AIProvider {
   priority             Int                  @default(100)
   fallbackProviderSlug String?
   capabilities         String[]
-  healthStatus         String               @default("UNCONFIGURED") // HEALTHY | UNCONFIGURED | DEGRADED
+  healthStatus         String               @default("UNCONFIGURED") // HEALTHY | UNVERIFIED | UNCONFIGURED | DEGRADED
   lastTestedAt         DateTime?
   config               Json?
   createdAt            DateTime             @default(now())

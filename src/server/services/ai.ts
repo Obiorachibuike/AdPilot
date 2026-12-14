@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { prisma } from "@/server/db/client";
 import { AppError } from "@/server/errors";
+import { ErrorCodeRegistry } from "@/server/errors/registry";
 import { decryptSecret, encryptSecret } from "@/server/security/crypto";
 import { sanitizePlainText } from "@/server/security/sanitize";
+import { requestAiProviderJson } from "@/server/services/ai-provider-gateway";
 import { safeFetchWebsiteSummary } from "@/server/security/ssrf";
 import {
   SOCIAL_CAPABILITY_REGISTRY,
@@ -52,23 +54,50 @@ export const AI_AD_PACKAGE_SCHEMA = z.object({
 
 export type ValidatedAiAdPackage = z.infer<typeof AI_AD_PACKAGE_SCHEMA>;
 
+const LEGACY_AGNES_SEED_BASE_URL = "https://api.agnes-ai.com/v1";
+
+function isLegacyAgnesSeedUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const legacy = new URL(LEGACY_AGNES_SEED_BASE_URL);
+    return (
+      parsed.origin === legacy.origin &&
+      parsed.pathname.replace(/\/+$/, "") === legacy.pathname
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function ensureDefaultAiRegistry(): Promise<void> {
   const existing = await prisma.aIProvider.count();
   if (existing > 0) return;
 
   const agnesKey = process.env.AGNES_AI_API_KEY?.trim();
+  const agnesEndpoint = process.env.AGNES_AI_API_URL?.trim();
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
   const hfKey = process.env.HUGGINGFACE_API_KEY?.trim();
+  const agnesConfigured = Boolean(
+    agnesKey && agnesEndpoint && !isLegacyAgnesSeedUrl(agnesEndpoint)
+  );
+  const openaiConfigured = Boolean(openaiKey);
+  const huggingFaceConfigured = Boolean(hfKey);
 
   const agnes = await prisma.aIProvider.create({
     data: {
       slug: "agnes-ai",
-      name: "Agnes AI Orchestrator",
+      name: agnesConfigured
+        ? "Configured OpenAI-Compatible Endpoint"
+        : "OpenAI-Compatible Endpoint (Unconfigured)",
       providerType: "AGNES",
-      baseUrl: process.env.AGNES_AI_API_URL || "https://api.agnes-ai.com/v1",
-      encryptedApiKey: agnesKey ? encryptSecret(agnesKey) : null,
-      isEnabled: true,
-      isPrimary: true,
+      // Keep the legacy seed inert; only an explicitly configured non-legacy endpoint can be tested.
+      baseUrl: agnesConfigured
+        ? agnesEndpoint!
+        : "https://unconfigured.provider.invalid/v1",
+      encryptedApiKey:
+        agnesConfigured && agnesKey ? encryptSecret(agnesKey) : null,
+      isEnabled: agnesConfigured,
+      isPrimary: agnesConfigured,
       priority: 10,
       fallbackProviderSlug: "openai",
       capabilities: [
@@ -79,16 +108,17 @@ export async function ensureDefaultAiRegistry(): Promise<void> {
         "optimization",
         "assistant"
       ],
-      healthStatus: agnesKey ? "HEALTHY" : "UNCONFIGURED"
+      healthStatus: agnesConfigured ? "UNVERIFIED" : "UNCONFIGURED"
     }
   });
 
   await prisma.aIModel.create({
     data: {
       providerId: agnes.id,
-      modelIdentifier:
-        process.env.AGNES_AI_DEFAULT_MODEL || "agnes-marketing-strategist",
-      displayName: "Agnes Marketing Strategist",
+      modelIdentifier: process.env.AGNES_AI_DEFAULT_MODEL || "custom-model",
+      displayName: agnesConfigured
+        ? "Configured Compatible Model"
+        : "Compatible Model (Unconfigured)",
       capabilities: [
         "copywriting",
         "strategy",
@@ -97,8 +127,8 @@ export async function ensureDefaultAiRegistry(): Promise<void> {
         "optimization",
         "assistant"
       ],
-      isDefault: true,
-      isEnabled: true,
+      isDefault: agnesConfigured,
+      isEnabled: agnesConfigured,
       priority: 10,
       inputCostPer1k: 0.0008,
       outputCostPer1k: 0.0024,
@@ -113,7 +143,7 @@ export async function ensureDefaultAiRegistry(): Promise<void> {
       providerType: "OPENAI",
       baseUrl: process.env.OPENAI_API_URL || "https://api.openai.com/v1",
       encryptedApiKey: openaiKey ? encryptSecret(openaiKey) : null,
-      isEnabled: true,
+      isEnabled: openaiConfigured,
       isPrimary: false,
       priority: 20,
       fallbackProviderSlug: "huggingface",
@@ -125,7 +155,7 @@ export async function ensureDefaultAiRegistry(): Promise<void> {
         "optimization",
         "assistant"
       ],
-      healthStatus: openaiKey ? "HEALTHY" : "UNCONFIGURED"
+      healthStatus: openaiConfigured ? "UNVERIFIED" : "UNCONFIGURED"
     }
   });
 
@@ -142,8 +172,8 @@ export async function ensureDefaultAiRegistry(): Promise<void> {
         "optimization",
         "assistant"
       ],
-      isDefault: true,
-      isEnabled: true,
+      isDefault: openaiConfigured,
+      isEnabled: openaiConfigured,
       priority: 20,
       inputCostPer1k: 0.0005,
       outputCostPer1k: 0.0015,
@@ -160,11 +190,11 @@ export async function ensureDefaultAiRegistry(): Promise<void> {
         process.env.HUGGINGFACE_API_URL ||
         "https://api-inference.huggingface.co/models",
       encryptedApiKey: hfKey ? encryptSecret(hfKey) : null,
-      isEnabled: Boolean(hfKey),
+      isEnabled: huggingFaceConfigured,
       isPrimary: false,
       priority: 30,
       capabilities: ["copywriting", "adaptation"],
-      healthStatus: hfKey ? "HEALTHY" : "UNCONFIGURED"
+      healthStatus: huggingFaceConfigured ? "UNVERIFIED" : "UNCONFIGURED"
     }
   });
 
@@ -175,7 +205,7 @@ export async function ensureDefaultAiRegistry(): Promise<void> {
       displayName: "Mistral Instruct (Hugging Face)",
       capabilities: ["copywriting", "adaptation"],
       isDefault: false,
-      isEnabled: Boolean(hfKey),
+      isEnabled: huggingFaceConfigured,
       priority: 30,
       inputCostPer1k: 0.0002,
       outputCostPer1k: 0.0004,
@@ -191,7 +221,11 @@ export async function resolveConfiguredAiCandidates(capability: string) {
     where: {
       isEnabled: true,
       capabilities: { has: capability },
-      provider: { isEnabled: true }
+      provider: {
+        isEnabled: true,
+        healthStatus: "HEALTHY",
+        lastTestedAt: { not: null }
+      }
     },
     include: { provider: true },
     orderBy: [
@@ -202,7 +236,14 @@ export async function resolveConfiguredAiCandidates(capability: string) {
     ]
   });
 
-  return models;
+  // Older installations may still have a seeded provider row for the legacy host.
+  // An environment override does not rewrite that persisted URL or prove it was
+  // tested, so exclude the legacy host until an operator saves and tests a new URL.
+  return models.filter(
+    (model) =>
+      model.provider.providerType !== "AGNES" ||
+      !isLegacyAgnesSeedUrl(model.provider.baseUrl)
+  );
 }
 
 export async function consumeOrganizationAiCredits(params: {
@@ -210,49 +251,105 @@ export async function consumeOrganizationAiCredits(params: {
   userId?: string | null;
   credits: number;
   operation: string;
+  idempotencyKey?: string;
 }): Promise<void> {
-  const sub = await prisma.subscription.findUnique({
-    where: { organizationId: params.organizationId },
-    include: { plan: true }
-  });
-
-  if (!sub) {
-    throw new AppError(
-      402,
-      "SUBSCRIPTION_REQUIRED",
-      "No active subscription found for organization"
-    );
+  if (!Number.isInteger(params.credits) || params.credits < 1) {
+    throw new AppError(400, "INVALID_REQUEST", "AI credit quantity is invalid.");
   }
 
-  if (sub.aiCreditsBalance < params.credits) {
-    throw new AppError(
-      402,
-      "INSUFFICIENT_AI_CREDITS",
-      `Insufficient AI credits (${sub.aiCreditsBalance} remaining, ${params.credits} required). Top up credits or upgrade from the ${sub.plan.name} plan.`
-    );
-  }
+  const isUniqueViolation = (error: unknown) => {
+    const seen = new Set<unknown>();
+    let current: unknown = error;
+    for (let depth = 0; depth < 6 && current && !seen.has(current); depth += 1) {
+      seen.add(current);
+      if (typeof current !== "object") break;
+      const record = current as Record<string, unknown>;
+      if (record.code === "P2002" || record.code === "23505") return true;
+      current = record.cause;
+    }
+    return false;
+  };
 
-  await prisma.$transaction([
-    prisma.subscription.update({
-      where: { id: sub.id },
-      data: {
-        aiCreditsBalance: { decrement: params.credits },
-        aiCreditsUsedThisPeriod: { increment: params.credits }
+  try {
+    await prisma.$transaction(async (tx) => {
+      if (params.idempotencyKey) {
+        const existingUsage = await tx.usageRecord.findUnique({
+          where: {
+            organizationId_idempotencyKey: {
+              organizationId: params.organizationId,
+              idempotencyKey: params.idempotencyKey
+            }
+          },
+          select: { id: true }
+        });
+        if (existingUsage) return;
       }
-    }),
-    prisma.usageRecord.create({
-      data: {
-        organizationId: params.organizationId,
-        subscriptionId: sub.id,
-        userId: params.userId ?? null,
-        category: "AI_GENERATION",
-        quantity: 1,
-        unit: params.operation,
-        creditsCharged: params.credits,
-        unitCostUsd: params.credits * 0.004
+
+      const sub = await tx.subscription.findUnique({
+        where: { organizationId: params.organizationId },
+        include: { plan: true }
+      });
+      if (!sub) {
+        throw new AppError(
+          402,
+          "SUBSCRIPTION_REQUIRED",
+          "No active subscription found for organization"
+        );
       }
-    })
-  ]);
+
+      const debit = await tx.subscription.updateMany({
+        where: {
+          id: sub.id,
+          aiCreditsBalance: { gte: params.credits }
+        },
+        data: {
+          aiCreditsBalance: { decrement: params.credits },
+          aiCreditsUsedThisPeriod: { increment: params.credits }
+        }
+      });
+      if (debit.count !== 1) {
+        const current = await tx.subscription.findUnique({
+          where: { id: sub.id },
+          select: { aiCreditsBalance: true }
+        });
+        throw new AppError(
+          402,
+          "AI_INSUFFICIENT_CREDITS",
+          `Insufficient AI credits (${current?.aiCreditsBalance ?? 0} remaining, ${params.credits} required). Top up credits or upgrade from the ${sub.plan.name} plan.`
+        );
+      }
+
+      await tx.usageRecord.create({
+        data: {
+          organizationId: params.organizationId,
+          subscriptionId: sub.id,
+          userId: params.userId ?? null,
+          category: "AI_GENERATION",
+          quantity: 1,
+          unit: params.operation,
+          creditsCharged: params.credits,
+          idempotencyKey: params.idempotencyKey ?? null,
+          unitCostUsd: params.credits * 0.004
+        }
+      });
+    });
+  } catch (error) {
+    // Concurrent duplicate worker attempts can race on the ledger's unique key.
+    // The losing transaction rolls back its credit debit before we accept the retry.
+    if (params.idempotencyKey && isUniqueViolation(error)) {
+      const existingUsage = await prisma.usageRecord.findUnique({
+        where: {
+          organizationId_idempotencyKey: {
+            organizationId: params.organizationId,
+            idempotencyKey: params.idempotencyKey
+          }
+        },
+        select: { id: true }
+      });
+      if (existingUsage) return;
+    }
+    throw error;
+  }
 }
 
 /**
@@ -296,6 +393,8 @@ async function invokeRemoteAiJson(params: {
   parsed: unknown | null;
   providerId: string | null;
   modelId: string | null;
+  providerSlug: string | null;
+  modelIdentifier: string | null;
   tokensUsed: number;
   costUsd: number;
 }> {
@@ -315,99 +414,104 @@ async function invokeRemoteAiJson(params: {
 
     const started = Date.now();
     try {
-      const endpoint =
-        candidate.provider.providerType === "HUGGINGFACE"
-          ? `${candidate.provider.baseUrl.replace(/\/$/, "")}/${candidate.modelIdentifier}`
-          : `${candidate.provider.baseUrl.replace(/\/$/, "")}/chat/completions`;
-
-      const body =
-        candidate.provider.providerType === "HUGGINGFACE"
-          ? {
-              inputs: `${params.systemPrompt}\n\n${params.userPrompt}\nRespond with valid JSON only.`
-            }
-          : {
-              model: candidate.modelIdentifier,
-              temperature: 0.4,
-              response_format: { type: "json_object" },
-              messages: [
-                { role: "system", content: params.systemPrompt },
-                { role: "user", content: params.userPrompt }
-              ]
-            };
-
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(body)
+      const response = await requestAiProviderJson({
+        providerType: candidate.provider.providerType,
+        baseUrl: candidate.provider.baseUrl,
+        modelIdentifier: candidate.modelIdentifier,
+        apiKey,
+        systemPrompt: params.systemPrompt,
+        userPrompt: params.userPrompt
       });
-
       const latencyMs = Date.now() - started;
-      if (!res.ok) {
-        await prisma.aPIUsageLog.create({
+
+      if (response.errorCode) {
+        const costUsd =
+          (response.promptTokens / 1000) * Number(candidate.inputCostPer1k) +
+          (response.completionTokens / 1000) *
+            Number(candidate.outputCostPer1k);
+        await prisma.aPIUsageLog
+          .create({
+            data: {
+              organizationId: params.organizationId,
+              aiProviderId: candidate.provider.id,
+              aiModelId: candidate.id,
+              service: "AI",
+              operation: params.capability,
+              promptTokens: response.promptTokens,
+              completionTokens: response.completionTokens,
+              latencyMs,
+              costUsd,
+              success: false,
+              errorCode: response.errorCode
+            }
+          })
+          .catch(() => undefined);
+        continue;
+      }
+
+      const promptTokens = response.promptTokens || 350;
+      const completionTokens = response.completionTokens || 550;
+      const costUsd =
+        (promptTokens / 1000) * Number(candidate.inputCostPer1k) +
+        (completionTokens / 1000) * Number(candidate.outputCostPer1k);
+
+      await prisma.aPIUsageLog
+        .create({
           data: {
             organizationId: params.organizationId,
             aiProviderId: candidate.provider.id,
             aiModelId: candidate.id,
             service: "AI",
             operation: params.capability,
+            promptTokens,
+            completionTokens,
             latencyMs,
-            success: false,
-            errorCode: `HTTP_${res.status}`
+            costUsd,
+            success: true
           }
-        });
-        continue;
-      }
-
-      const raw = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-        usage?: { prompt_tokens?: number; completion_tokens?: number };
-      };
-      const content = raw.choices?.[0]?.message?.content;
-      if (!content) continue;
-
-      const parsed = JSON.parse(content);
-      const promptTokens = raw.usage?.prompt_tokens ?? 350;
-      const completionTokens = raw.usage?.completion_tokens ?? 550;
-      const costUsd =
-        (promptTokens / 1000) * Number(candidate.inputCostPer1k) +
-        (completionTokens / 1000) * Number(candidate.outputCostPer1k);
-
-      await prisma.aPIUsageLog.create({
-        data: {
-          organizationId: params.organizationId,
-          aiProviderId: candidate.provider.id,
-          aiModelId: candidate.id,
-          service: "AI",
-          operation: params.capability,
-          promptTokens,
-          completionTokens,
-          latencyMs,
-          costUsd,
-          success: true
-        }
-      });
+        })
+        .catch(() => undefined);
 
       return {
-        parsed,
+        parsed: response.parsed,
         providerId: candidate.provider.id,
         modelId: candidate.id,
+        providerSlug: candidate.provider.slug,
+        modelIdentifier: candidate.modelIdentifier,
         tokensUsed: promptTokens + completionTokens,
         costUsd
       };
-    } catch {
-      // Automatically fall back to next configured provider in priority order
-      continue;
+    } catch (error) {
+      const errorCode =
+        error instanceof AppError && ErrorCodeRegistry[error.code]
+          ? error.code
+          : error instanceof Error && error.name === "AbortError"
+            ? "AI_REQUEST_TIMEOUT"
+            : "AI_MODEL_UNAVAILABLE";
+      await prisma.aPIUsageLog
+        .create({
+          data: {
+            organizationId: params.organizationId,
+            aiProviderId: candidate.provider.id,
+            aiModelId: candidate.id,
+            service: "AI",
+            operation: params.capability,
+            latencyMs: Date.now() - started,
+            success: false,
+            errorCode
+          }
+        })
+        .catch(() => undefined);
+      // Provider error messages and bodies stay out of logs and responses. Try the next configured model.
     }
   }
 
-  const primaryCandidate = candidates[0] ?? null;
   return {
     parsed: null,
-    providerId: primaryCandidate?.provider.id ?? null,
-    modelId: primaryCandidate?.id ?? null,
+    providerId: null,
+    modelId: null,
+    providerSlug: null,
+    modelIdentifier: null,
     tokensUsed: 0,
     costUsd: 0
   };
@@ -432,6 +536,7 @@ export interface GenerateAiAdsInput {
   creativeStyle?: string;
   variationsCount?: number;
   desiredFormat?: string;
+  generationJobId?: string | null;
 }
 
 const OBJECTIVE_CTA_MAP: Record<string, string> = {
@@ -451,12 +556,63 @@ export async function generateAiAdvertisementPackage(
   adPackage: ValidatedAiAdPackage;
   generationId: string;
   providerUsed: string;
+  providerSlug: string | null;
+  modelIdentifier: string | null;
+  generationSource: "REMOTE_PROVIDER" | "LOCAL_GROUNDED_TEMPLATE";
 }> {
+  if (input.generationJobId) {
+    const existingGeneration = await prisma.creativeGeneration.findFirst({
+      where: {
+        generationJobId: input.generationJobId,
+        organizationId: input.organizationId
+      },
+      include: { aiProvider: true, aiModel: true }
+    });
+    if (existingGeneration) {
+      const existingPackage = AI_AD_PACKAGE_SCHEMA.safeParse(
+        existingGeneration.outputPayload
+      );
+      if (!existingPackage.success) {
+        throw new AppError(
+          500,
+          "AI_GENERATION_FAILED",
+          "The completed generation result could not be recovered."
+        );
+      }
+      const generationSource =
+        existingGeneration.generationSource === "REMOTE_PROVIDER"
+          ? "REMOTE_PROVIDER"
+          : "LOCAL_GROUNDED_TEMPLATE";
+      const providerSlug =
+        generationSource === "REMOTE_PROVIDER"
+          ? (existingGeneration.aiProvider?.slug ?? null)
+          : null;
+      const modelIdentifier =
+        generationSource === "REMOTE_PROVIDER"
+          ? (existingGeneration.aiModel?.modelIdentifier ?? null)
+          : null;
+      return {
+        adPackage: existingPackage.data,
+        generationId: existingGeneration.id,
+        providerUsed:
+          providerSlug && modelIdentifier
+            ? `${providerSlug} · ${modelIdentifier}`
+            : "Grounded template",
+        providerSlug,
+        modelIdentifier,
+        generationSource
+      };
+    }
+  }
+
   await consumeOrganizationAiCredits({
     organizationId: input.organizationId,
     userId: input.userId,
     credits: 2,
-    operation: "ad_creation"
+    operation: "ad_creation",
+    idempotencyKey: input.generationJobId
+      ? `ai-generation:${input.generationJobId}`
+      : undefined
   });
 
   const brand = input.brandId
@@ -531,7 +687,7 @@ export async function generateAiAdvertisementPackage(
     .join(" ");
 
   const systemPrompt =
-    "You are Agnes AI, the primary advertising strategist inside AdPilot. Generate factual, grounded advertising variations in strict JSON matching the requested schema. NEVER invent product benefits, pricing, discounts, or customer testimonials not stated in the user facts.";
+    "You are an advertising strategist. Generate factual, grounded advertising variations in strict JSON matching the requested schema. NEVER invent product benefits, pricing, discounts, or customer testimonials not stated in the user facts.";
   const userPrompt = JSON.stringify({
     business: resolvedBusiness,
     product: resolvedProduct,
@@ -555,10 +711,13 @@ export async function generateAiAdvertisementPackage(
   });
 
   let validated: ValidatedAiAdPackage | null = null;
+  let generationSource: "REMOTE_PROVIDER" | "LOCAL_GROUNDED_TEMPLATE" =
+    "LOCAL_GROUNDED_TEMPLATE";
   if (remote.parsed) {
     const check = AI_AD_PACKAGE_SCHEMA.safeParse(remote.parsed);
     if (check.success) {
       validated = check.data;
+      generationSource = "REMOTE_PROVIDER";
     }
   }
 
@@ -710,13 +869,16 @@ export async function generateAiAdvertisementPackage(
   const generation = await prisma.creativeGeneration.create({
     data: {
       organizationId: input.organizationId,
+      generationJobId: input.generationJobId ?? null,
       brandId: brand?.id ?? null,
-      aiProviderId: remote.providerId,
-      aiModelId: remote.modelId,
+      aiProviderId:
+        generationSource === "REMOTE_PROVIDER" ? remote.providerId : null,
+      aiModelId: generationSource === "REMOTE_PROVIDER" ? remote.modelId : null,
       createdById: input.userId,
       promptInput: userPrompt as unknown as Prisma.InputJsonValue,
       outputPayload: validated as unknown as Prisma.InputJsonValue,
       generationType: "AD_COPY",
+      generationSource,
       variationsCount: validated.variations.length,
       tokensUsed: remote.tokensUsed,
       estimatedCost: remote.costUsd,
@@ -724,10 +886,21 @@ export async function generateAiAdvertisementPackage(
     }
   });
 
+  const providerSlug =
+    generationSource === "REMOTE_PROVIDER" ? remote.providerSlug : null;
+  const modelIdentifier =
+    generationSource === "REMOTE_PROVIDER" ? remote.modelIdentifier : null;
+
   return {
     adPackage: validated,
     generationId: generation.id,
-    providerUsed: remote.parsed ? "configured-llm-provider" : "agnes-grounded-engine"
+    providerUsed:
+      providerSlug && modelIdentifier
+        ? `${providerSlug} · ${modelIdentifier}`
+        : "Grounded template",
+    providerSlug,
+    modelIdentifier,
+    generationSource
   };
 }
 
@@ -794,16 +967,8 @@ export async function generatePlatformAdaptations(params: {
 
 export async function runMarketingAssistantTurn(params: {
   organizationId: string;
-  userId: string;
   message: string;
 }) {
-  await consumeOrganizationAiCredits({
-    organizationId: params.organizationId,
-    userId: params.userId,
-    credits: 1,
-    operation: "marketing_assistant"
-  });
-
   const [brands, socialAccounts, postsCount, campaigns, metrics] =
     await Promise.all([
       prisma.brand.findMany({
@@ -879,7 +1044,7 @@ export async function runMarketingAssistantTurn(params: {
       requiresApproval: true
     };
   } else if (lower.includes("tiktok") || lower.includes("instagram") || lower.includes("video")) {
-    reply = `To prepare your video for TikTok and Instagram Reels, use Creative Studio or Upload Existing Ads: AdPilot converts aspect ratios to 9:16 (1080x1920) via FFmpeg, validates TikTok's 600s / Instagram's 900s limits, preserves your original video untouched, and queues approval before publishing.`;
+    reply = `To prepare a video for TikTok or Instagram Reels, use Creative Studio or Upload Existing Ads. AdPilot can transcode and reframe a copy to a selected aspect ratio via FFmpeg while preserving the original. Review each platform's current format and duration requirements; this assistant does not verify live publishing eligibility.`;
     suggestedAction = {
       type: "OPEN_STUDIO",
       label: "Prepare Video in Creative Studio",
@@ -887,7 +1052,7 @@ export async function runMarketingAssistantTurn(params: {
       requiresApproval: true
     };
   } else {
-    reply = `I'm ready to assist ${primaryBrand} (${socialAccounts.length} connected social destination(s), ${campaigns.length} paid campaign(s)). I can draft multi-variation ad copy, adapt existing ads per platform, prepare next week's calendar, or diagnose campaign efficiency. Every action I prepare remains in Draft/Pending Approval until an authorized user approves it.`;
+    reply = `I can help with ${primaryBrand}'s workspace (${socialAccounts.length} connected destination(s), ${campaigns.length} campaign(s)). I can summarize recorded metrics or point you to the ad creator, platform adaptation, video studio, and publishing calendar. This assistant uses workspace data and fixed workflow rules; it does not perform free-form AI generation or execute publishing or campaign changes in chat.`;
   }
 
   return {

@@ -8,6 +8,7 @@ import {
   generatePlatformAdaptations,
   type GenerateAiAdsInput
 } from "@/server/services/ai";
+import { processAdvertisementGenerationJob } from "@/server/services/generation-jobs";
 import {
   processVideoWithFfmpeg,
   renderStoryboardVideoWithFfmpeg,
@@ -56,22 +57,35 @@ async function recordWorkerHeartbeat(status: string) {
 export async function startWorker() {
   const boss = await getPgBoss();
 
-  await boss.work<{ input: GenerateAiAdsInput }>(
-    "ai-generation",
-    async (jobs) => {
-      for (const job of jobs) {
-        const res = await generateAiAdvertisementPackage(job.data.input);
+  await boss.work<{
+    generationJobId?: string;
+    input?: GenerateAiAdsInput;
+  }>("ai-generation", async (jobs) => {
+    for (const job of jobs) {
+      if (job.data.generationJobId) {
+        await processAdvertisementGenerationJob({
+          generationJobId: job.data.generationJobId,
+          pgBossJobId: job.id,
+          retryCount: job.retryCount,
+          retryLimit: 3
+        });
+        continue;
+      }
+
+      // Preserve queued payloads created before the shared generation-job migration.
+      if (job.data.input) {
+        const result = await generateAiAdvertisementPackage(job.data.input);
         await createNotification({
           organizationId: job.data.input.organizationId,
           userId: job.data.input.userId,
           type: "AI_COMPLETE",
           title: "AI advertisement generation complete",
-          message: `Generated ${res.adPackage.variations.length} variations ready for review.`,
+          message: `Generated ${result.adPackage.variations.length} variations ready for review.`,
           actionUrl: "/dashboard/create-ad"
         });
       }
     }
-  );
+  });
 
   await boss.work<{
     kind: "STUDIO_IMAGE" | "STORYBOARD_VIDEO";

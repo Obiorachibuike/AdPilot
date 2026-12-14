@@ -10,6 +10,9 @@ export interface SseEventMessage {
     | "notification.created"
     | "approval.updated"
     | "post.published"
+    | "post.sandbox_simulated"
+    | "post.sandbox_partial"
+    | "post.sandbox_failed"
     | "campaign.updated";
   data: Record<string, unknown>;
   timestamp: string;

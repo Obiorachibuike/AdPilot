@@ -546,9 +546,17 @@ export const ErrorCodeRegistry: Record<string, ErrorCodeDefinition> = {
     category: "AI",
     severity: "high",
     message:
-      "The AI provider account has insufficient credits to complete this generation.",
+      "There are not enough AI credits in this organization to start the generation.",
     resolution:
-      "Top up your AI provider billing balance or switch to another configured provider."
+      "Top up AI credits or upgrade the organization plan, then retry the generation."
+  },
+  SUBSCRIPTION_REQUIRED: {
+    code: "SUBSCRIPTION_REQUIRED",
+    status: 402,
+    category: "PAYMENT",
+    severity: "medium",
+    message: "An active organization subscription is required for AI generation.",
+    resolution: "Set up or renew the organization subscription, then try again."
   },
   AI_RATE_LIMIT_EXCEEDED: {
     code: "AI_RATE_LIMIT_EXCEEDED",
@@ -642,6 +650,99 @@ export const ErrorCodeRegistry: Record<string, ErrorCodeDefinition> = {
       "The selected advertising account could not be found or is no longer accessible.",
     resolution: "Verify the ad account ID and permissions in Platforms."
   },
+  AD_ACCOUNT_NOT_READY: {
+    code: "AD_ACCOUNT_NOT_READY",
+    status: 409,
+    category: "SOCIAL",
+    severity: "medium",
+    message: "The selected advertising account is not active and ready for use.",
+    resolution: "Reconnect the account or select an active sandbox advertising account."
+  },
+  SANDBOX_RECURRENCE_UNAVAILABLE: {
+    code: "SANDBOX_RECURRENCE_UNAVAILABLE",
+    status: 409,
+    category: "SOCIAL",
+    severity: "medium",
+    message:
+      "Recurring schedules are unavailable because sandbox runs are one-time simulations and live dispatch is disabled.",
+    resolution: "Create a new one-time sandbox schedule when you want another test run."
+  },
+  NO_PLATFORMS_SELECTED: {
+    code: "NO_PLATFORMS_SELECTED",
+    status: 400,
+    category: "SOCIAL",
+    severity: "low",
+    message: "Select at least one destination before publishing or scheduling.",
+    resolution: "Connect a destination account and add it to the post."
+  },
+  SCHEDULED_PUBLISH_FAILED: {
+    code: "SCHEDULED_PUBLISH_FAILED",
+    status: 500,
+    category: "SOCIAL",
+    severity: "high",
+    message:
+      "The scheduled post could not be processed. No live platform delivery was confirmed.",
+    resolution:
+      "Review the schedule and destination connection, then create a new schedule after the issue is resolved. Reference the error ID when contacting support."
+  },
+  SANDBOX_DISABLED_IN_PRODUCTION: {
+    code: "SANDBOX_DISABLED_IN_PRODUCTION",
+    status: 503,
+    category: "SOCIAL",
+    severity: "medium",
+    message: "Sandbox provider simulations are disabled in this environment.",
+    resolution:
+      "Use sandbox simulations only in a non-production environment where they are explicitly enabled. No external delivery occurred."
+  },
+  SANDBOX_SIMULATION_FAILED: {
+    code: "SANDBOX_SIMULATION_FAILED",
+    status: 409,
+    category: "SOCIAL",
+    severity: "medium",
+    message: "The local sandbox simulation failed; no external platform delivery occurred.",
+    resolution:
+      "Review the sandbox account and post configuration, then retry the one-time simulation. No external request was sent."
+  },
+  LIVE_SOCIAL_PUBLISHING_UNAVAILABLE: {
+    code: "LIVE_SOCIAL_PUBLISHING_UNAVAILABLE",
+    status: 503,
+    category: "SOCIAL",
+    severity: "high",
+    message:
+      "Live social publishing and scheduling are disabled until provider integrations are implemented and verified.",
+    resolution:
+      "Keep the post as a draft or use an explicitly marked non-production sandbox destination. Do not retry against a live account until a verified integration is released."
+  },
+  SOCIAL_SCHEDULE_ADAPTER_UNAVAILABLE: {
+    code: "SOCIAL_SCHEDULE_ADAPTER_UNAVAILABLE",
+    status: 501,
+    category: "SOCIAL",
+    severity: "medium",
+    message:
+      "Provider-native scheduling is not implemented. Use the authenticated AdPilot schedule service instead.",
+    resolution:
+      "AdPilot's schedule service enforces tenant, approval, and sandbox-only delivery checks. Live dispatch is unavailable."
+  },
+  LIVE_SOCIAL_INTEGRATION_UNAVAILABLE: {
+    code: "LIVE_SOCIAL_INTEGRATION_UNAVAILABLE",
+    status: 503,
+    category: "SOCIAL",
+    severity: "high",
+    message:
+      "This live social-platform operation is unavailable until the provider integration is implemented and verified.",
+    resolution:
+      "Use workspace preparation tools or an explicitly marked non-production sandbox. Do not treat a local result as a provider response."
+  },
+  SOCIAL_CONNECTION_NOT_READY: {
+    code: "SOCIAL_CONNECTION_NOT_READY",
+    status: 409,
+    category: "SOCIAL",
+    severity: "medium",
+    message:
+      "One or more selected social connections are not ready for publishing.",
+    resolution:
+      "Reconnect the destination or select a connected sandbox account, then retry."
+  },
   SOCIAL_PUBLISH_FAILED: {
     code: "SOCIAL_PUBLISH_FAILED",
     status: 502,
@@ -659,6 +760,56 @@ export const ErrorCodeRegistry: Record<string, ErrorCodeDefinition> = {
     message:
       "The social platform has temporarily rate-limited publishing requests.",
     resolution: "Wait before retrying or space out scheduled posts."
+  },
+  SANDBOX_AD_CAMPAIGN_ACTION_UNAVAILABLE: {
+    code: "SANDBOX_AD_CAMPAIGN_ACTION_UNAVAILABLE",
+    status: 409,
+    category: "SOCIAL",
+    severity: "low",
+    message:
+      "A sandbox campaign is a local simulation and has no external campaign state to change.",
+    resolution:
+      "Review the campaign plan or run a new sandbox simulation; no platform pause, resume, or update was sent."
+  },
+  LIVE_AD_CAMPAIGN_ACTIVATION_UNAVAILABLE: {
+    code: "LIVE_AD_CAMPAIGN_ACTIVATION_UNAVAILABLE",
+    status: 503,
+    category: "SOCIAL",
+    severity: "high",
+    message:
+      "Live advertising campaign activation is disabled until provider integrations are implemented and verified.",
+    resolution:
+      "Keep the campaign as a plan or use explicitly marked non-production sandbox accounts. No live campaign or spend was initiated."
+  },
+  LIVE_AD_CAMPAIGN_PAUSE_UNAVAILABLE: {
+    code: "LIVE_AD_CAMPAIGN_PAUSE_UNAVAILABLE",
+    status: 503,
+    category: "SOCIAL",
+    severity: "critical",
+    message:
+      "The live advertising pause operation is not implemented and cannot be confirmed from AdPilot.",
+    resolution:
+      "Use the advertising platform's own account controls to verify and pause an existing live campaign. AdPilot has not changed its external state."
+  },
+  LIVE_AD_INTEGRATION_UNAVAILABLE: {
+    code: "LIVE_AD_INTEGRATION_UNAVAILABLE",
+    status: 503,
+    category: "SOCIAL",
+    severity: "high",
+    message:
+      "This live advertising-platform operation is unavailable until the provider integration is implemented and verified.",
+    resolution:
+      "Use campaign planning tools or an explicitly marked non-production sandbox. Do not treat a local result as a provider response."
+  },
+  SANDBOX_CAMPAIGN_NOT_ACTIVE: {
+    code: "SANDBOX_CAMPAIGN_NOT_ACTIVE",
+    status: 409,
+    category: "SOCIAL",
+    severity: "low",
+    message:
+      "This campaign has only sandbox simulation outcomes; no external campaign exists to pause.",
+    resolution:
+      "Use a verified live advertising account before requesting an external campaign pause."
   },
   CAMPAIGN_EXECUTION_FAILED: {
     code: "CAMPAIGN_EXECUTION_FAILED",
@@ -870,6 +1021,14 @@ export const ErrorCodeRegistry: Record<string, ErrorCodeDefinition> = {
     severity: "low",
     message: "A resource with these details already exists.",
     resolution: "Use a different identifier or update the existing resource."
+  },
+  IDEMPOTENCY_KEY_REUSED: {
+    code: "IDEMPOTENCY_KEY_REUSED",
+    status: 409,
+    category: "VALIDATION",
+    severity: "low",
+    message: "This idempotency key is already associated with a different request.",
+    resolution: "Retry using a new idempotency key for the changed request."
   },
   PERMISSION_DENIED: {
     code: "PERMISSION_DENIED",

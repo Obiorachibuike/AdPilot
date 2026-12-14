@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Sparkles,
@@ -12,7 +12,7 @@ import {
   X,
   Film
 } from "lucide-react";
-import { apiFetch } from "@/lib/api-client";
+import { apiFetch, formatFrontendError } from "@/lib/api-client";
 import { useAppUi } from "@/components/providers/app-providers";
 import { PageHeader, SurfaceCard } from "@/components/ui/primitives";
 
@@ -99,6 +99,10 @@ export default function CreateAdPage() {
   const [variationCount, setVariationCount] = useState(3);
 
   const [generating, setGenerating] = useState(false);
+  const generationRequestRef = useRef<{
+    payloadSnapshot: string;
+    idempotencyKey: string;
+  } | null>(null);
   const [variations, setVariations] = useState<GeneratedVariation[]>([]);
   const [videoScenes, setVideoScenes] = useState<
     Array<{ sceneNumber?: number; headline?: string; voiceover?: string }>
@@ -156,11 +160,56 @@ export default function CreateAdPage() {
 
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
+    const requestBody = {
+      brandId: brandId || null,
+      productName,
+      businessName: productName,
+      productDescription: description,
+      websiteUrl: websiteUrl || undefined,
+      promotionalOffer: offerText || undefined,
+      instruction: promptInstruction || undefined,
+      category: adCategory,
+      objective,
+      platforms: selectedPlatforms,
+      audience: targetAudience,
+      tone,
+      language,
+      creativeStyle,
+      variationsCount: variationCount,
+      renderBannerImage: true
+    };
+    const payloadSnapshot = JSON.stringify(requestBody);
+    if (
+      !generationRequestRef.current ||
+      generationRequestRef.current.payloadSnapshot !== payloadSnapshot
+    ) {
+      const idempotencyKey =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      generationRequestRef.current = { payloadSnapshot, idempotencyKey };
+    }
+
+    const idempotencyKey = generationRequestRef.current.idempotencyKey;
     setGenerating(true);
+    setRenderedAssetId(null);
     try {
-      const res = await apiFetch<{
-        providerSlug: string;
-        modelIdentifier: string;
+      const accepted = await apiFetch<{
+        jobId: string;
+        statusUrl: string;
+        status: string;
+        progress: number;
+      }>("/api/ai/generate", {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify(requestBody)
+      });
+
+      type GeneratedJobResult = {
+        providerUsed: string;
+        providerSlug: string | null;
+        modelIdentifier: string | null;
+        generationSource: "REMOTE_PROVIDER" | "LOCAL_GROUNDED_TEMPLATE";
         adPackage: {
           variations: GeneratedVariation[];
           storyboard?: Array<{
@@ -170,46 +219,85 @@ export default function CreateAdPage() {
           }>;
         };
         renderedAsset?: { id: string } | null;
-      }>("/api/ai/generate", {
-        method: "POST",
-        body: JSON.stringify({
-          brandId: brandId || null,
-          productName,
-          businessName: productName,
-          productDescription: description,
-          websiteUrl: websiteUrl || undefined,
-          promotionalOffer: offerText || undefined,
-          instruction: promptInstruction || undefined,
-          category: adCategory,
-          objective,
-          platforms: selectedPlatforms,
-          audience: targetAudience,
-          tone,
-          language,
-          creativeStyle,
-          variationsCount: variationCount,
-          renderBannerImage: true
-        })
-      });
+      };
+      type GenerationJobStatus = {
+        status: string;
+        result: GeneratedJobResult | null;
+        error: {
+          code: string;
+          message: string;
+          resolution: string | null;
+          statusCode: number;
+          referenceId: string | null;
+        } | null;
+      };
 
-      const list = res.adPackage.variations || [];
+      let result: GeneratedJobResult | null = null;
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const job = await apiFetch<GenerationJobStatus>(accepted.statusUrl);
+        if (job.status === "SUCCEEDED") {
+          result = job.result;
+          break;
+        }
+        if (job.status === "FAILED") {
+          generationRequestRef.current = null;
+          const failure = job.error;
+          const message = [
+            failure?.message || "The generation job failed.",
+            failure?.resolution ? `Recovery: ${failure.resolution}` : null,
+            failure?.referenceId ? `Reference: ${failure.referenceId}` : null
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          toast({ title: "Generation failed", description: message, variant: "error" });
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+
+      if (!result) {
+        toast({
+          title: "Generation is still processing",
+          description: `Job ${accepted.jobId} remains queued or running. You can retry this request safely.`,
+          variant: "error"
+        });
+        return;
+      }
+
+      generationRequestRef.current = null;
+      const list = result.adPackage.variations || [];
       setVariations(list);
-      setVideoScenes(res.adPackage.storyboard || []);
-      setProviderUsed(`${res.providerSlug} · ${res.modelIdentifier}`);
-      if (res.renderedAsset?.id) {
-        setRenderedAssetId(res.renderedAsset.id);
+      setVideoScenes(result.adPackage.storyboard || []);
+      setProviderUsed(
+        result.generationSource === "REMOTE_PROVIDER"
+          ? result.providerUsed
+          : "Grounded template fallback"
+      );
+      if (result.renderedAsset?.id) {
+        setRenderedAssetId(result.renderedAsset.id);
       }
       if (list[0]) {
         selectVariation(list[0], 0);
       }
+      const sourceDescription =
+        result.generationSource === "REMOTE_PROVIDER"
+          ? `Provider used: ${result.providerUsed}.`
+          : "The output came from AdPilot's deterministic grounded-template fallback; no remote model output was used.";
       toast({
-        title: `Generated ${list.length} grounded ad variations`,
-        description: "Review, edit, adapt per platform, or publish."
+        title: `Generated ${list.length} ad variations`,
+        description: `${sourceDescription} Review, edit, adapt per platform, or save a draft for approval.`
       });
     } catch (err) {
+      const formatted = formatFrontendError(err);
       toast({
-        title: "Generation failed",
-        description: err instanceof Error ? err.message : "",
+        title: formatted.title || "Generation failed",
+        description: [
+          formatted.message,
+          formatted.resolution ? `Recovery: ${formatted.resolution}` : null,
+          formatted.referenceId ? `Reference: ${formatted.referenceId}` : null
+        ]
+          .filter(Boolean)
+          .join(" · "),
         variant: "error"
       });
     } finally {
@@ -359,8 +447,9 @@ export default function CreateAdPage() {
         router.push("/dashboard/approvals");
       } else {
         toast({
-          title: "Saved to Published & Drafts hub",
-          description: "Ready to schedule or publish anytime."
+          title: "Saved as a draft",
+          description:
+            "Review it in Content Hub. One-time schedules are available only for enabled sandbox destinations; live publishing is unavailable."
         });
         router.push("/dashboard/published");
       }
@@ -379,7 +468,7 @@ export default function CreateAdPage() {
     <div>
       <PageHeader
         title="AI Ad Creation Engine"
-        subtitle="Generate truthful, high-converting ad copy, image banners, and short-form video scripts without fabricated claims."
+        subtitle="Generate grounded ad copy, image banners, and short-form video scripts for review, without adding unsupported product claims."
       />
 
       <div className="grid gap-6 lg:grid-cols-12">
@@ -629,7 +718,7 @@ export default function CreateAdPage() {
             >
               <Sparkles className="h-4 w-4" />
               {generating
-                ? "Agnes AI is crafting variations..."
+                ? "Queued generation is preparing grounded variations..."
                 : "Generate Ad Variations"}
             </button>
           </form>
@@ -669,7 +758,7 @@ export default function CreateAdPage() {
                     ))}
                   </div>
                   <span className="text-[11px] font-mono text-slate-500">
-                    Orchestrator: {providerUsed}
+                    Generation source: {providerUsed}
                   </span>
                 </div>
 
@@ -838,8 +927,11 @@ export default function CreateAdPage() {
 
               <SurfaceCard>
                 <h3 className="text-sm font-semibold">
-                  Select Connected Accounts & Save
+                  Select Accounts for Draft
                 </h3>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Selected destinations are stored on the draft only; this does not publish content.
+                </p>
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   {accounts.map((acc) => {
                     const active = selectedAccountIds.includes(acc.id);
@@ -881,7 +973,7 @@ export default function CreateAdPage() {
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    Submit for Approval & Publishing
+                    Submit for Approval
                   </button>
                 </div>
               </SurfaceCard>

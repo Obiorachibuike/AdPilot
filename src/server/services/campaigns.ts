@@ -2,12 +2,17 @@ import { prisma } from "@/server/db/client";
 import { AppError } from "@/server/errors";
 import type { AdsProviderKey } from "@/server/providers/capabilities";
 import { getAdvertisingProvider } from "@/server/providers/ads/adapters";
+import {
+  isSandboxProviderSimulationEnabled,
+  liveAdCampaignActivationUnavailable,
+  liveAdCampaignPauseUnavailable,
+  sandboxProviderSimulationUnavailable
+} from "@/server/providers/integration-safety";
 import { computeContentHash, decryptSecret } from "@/server/security/crypto";
 import { sanitizePlainText } from "@/server/security/sanitize";
 import { buildCampaignSnapshotPayload } from "@/server/services/approvals";
 import { recordAuditLog } from "@/server/services/audit";
 import { emitOrganizationEvent } from "@/server/services/events";
-import { createNotification } from "@/server/services/notifications";
 import type { Prisma } from "@prisma/client";
 
 export async function createPaidCampaign(params: {
@@ -525,6 +530,35 @@ export async function activatePaidCampaign(params: {
     throw new AppError(404, "CAMPAIGN_NOT_FOUND", "Campaign not found");
   }
 
+  if (campaign.platforms.length === 0) {
+    throw new AppError(
+      400,
+      "NO_AD_ACCOUNTS_SELECTED",
+      "Select at least one advertising account before activation."
+    );
+  }
+
+  const livePlatform = campaign.platforms.find(
+    (platform) => platform.advertisingAccount.isSandbox !== true
+  );
+  if (livePlatform) {
+    throw liveAdCampaignActivationUnavailable(livePlatform.provider);
+  }
+  if (!isSandboxProviderSimulationEnabled()) {
+    throw sandboxProviderSimulationUnavailable();
+  }
+
+  const unavailableSandboxAccount = campaign.platforms.find(
+    (platform) => platform.advertisingAccount.status !== "ACTIVE"
+  );
+  if (unavailableSandboxAccount) {
+    throw new AppError(
+      409,
+      "AD_ACCOUNT_NOT_READY",
+      "One or more sandbox advertising accounts are not active. Reconnect or select an active sandbox account."
+    );
+  }
+
   const liveHash = computeContentHash(
     buildCampaignSnapshotPayload({
       name: campaign.name,
@@ -582,15 +616,48 @@ export async function activatePaidCampaign(params: {
   }
 
   const primaryBudget = campaign.budgets[0];
-  let activatedCount = 0;
-  let failedCount = 0;
+  let liveActivatedCount = 0;
+  let sandboxSimulatedCount = 0;
+  let liveFailureCount = 0;
+  let sandboxFailureCount = 0;
 
   for (const cp of campaign.platforms) {
     const existingRef = await prisma.platformCampaignReference.findUnique({
       where: { campaignPlatformId: cp.id }
     });
-    if (existingRef && cp.status === "ACTIVE") {
-      activatedCount += 1;
+    if (
+      existingRef &&
+      (cp.status === "ACTIVE" || cp.status === "SANDBOX_SIMULATED")
+    ) {
+      const existingMetadata = existingRef.rawMetadata as
+        | { mode?: unknown }
+        | null;
+      const wasSandbox = Boolean(
+        cp.status === "SANDBOX_SIMULATED" ||
+          existingRef.platformStatus === "SANDBOX_SIMULATED" ||
+          existingMetadata?.mode === "sandbox" ||
+          cp.advertisingAccount.isSandbox ||
+          existingRef.externalCampaignId.startsWith("sbx_")
+      );
+      if (wasSandbox) {
+        sandboxSimulatedCount += 1;
+        await prisma.$transaction([
+          prisma.campaignPlatform.update({
+            where: { id: cp.id },
+            data: { status: "SANDBOX_SIMULATED", publishedAt: null }
+          }),
+          prisma.platformCampaignReference.update({
+            where: { id: existingRef.id },
+            data: {
+              platformStatus: "SANDBOX_SIMULATED",
+              activatedAt: null,
+              rawMetadata: { mode: "sandbox" }
+            }
+          })
+        ]);
+      } else {
+        liveActivatedCount += 1;
+      }
       continue;
     }
 
@@ -629,21 +696,28 @@ export async function activatePaidCampaign(params: {
     });
 
     if (res.success && res.externalCampaignId) {
-      activatedCount += 1;
+      const isSandboxResult = cp.advertisingAccount.isSandbox;
+      const campaignPlatformStatus = isSandboxResult
+        ? "SANDBOX_SIMULATED"
+        : "ACTIVE";
       await prisma.$transaction([
         prisma.campaignPlatform.update({
           where: { id: cp.id },
           data: {
-            status: "ACTIVE",
+            status: campaignPlatformStatus,
             lastError: null,
-            publishedAt: new Date()
+            publishedAt: isSandboxResult ? null : new Date()
           }
         }),
         prisma.platformCampaignReference.upsert({
           where: { campaignPlatformId: cp.id },
           update: {
             externalCampaignId: res.externalCampaignId,
-            platformStatus: "ACTIVE"
+            externalAdGroupIds: res.externalAdGroupIds ?? [],
+            externalAdIds: res.externalAdIds ?? [],
+            platformStatus: campaignPlatformStatus,
+            activatedAt: isSandboxResult ? null : new Date(),
+            rawMetadata: { mode: isSandboxResult ? "sandbox" : "live" }
           },
           create: {
             organizationId: params.organizationId,
@@ -654,28 +728,45 @@ export async function activatePaidCampaign(params: {
             externalCampaignId: res.externalCampaignId,
             externalAdGroupIds: res.externalAdGroupIds ?? [],
             externalAdIds: res.externalAdIds ?? [],
-            platformStatus: "ACTIVE"
+            platformStatus: campaignPlatformStatus,
+            activatedAt: isSandboxResult ? null : new Date(),
+            rawMetadata: { mode: isSandboxResult ? "sandbox" : "live" }
           }
         })
       ]);
+      if (isSandboxResult) sandboxSimulatedCount += 1;
+      else liveActivatedCount += 1;
     } else {
-      failedCount += 1;
+      const isSandbox = cp.advertisingAccount.isSandbox;
+      if (isSandbox) sandboxFailureCount += 1;
+      else liveFailureCount += 1;
       await prisma.campaignPlatform.update({
         where: { id: cp.id },
         data: {
-          status: "FAILED",
-          lastError: res.errorMessage || "Campaign launch failed"
+          status: isSandbox ? "SANDBOX_FAILED" : "FAILED",
+          lastError: isSandbox
+            ? "Sandbox campaign simulation failed; no campaign or spend was created."
+            : res.errorMessage || "Campaign activation failed"
         }
       });
     }
   }
 
+  const failureCount = liveFailureCount + sandboxFailureCount;
   const nextStatus =
-    failedCount === 0
-      ? "PUBLISHED"
-      : activatedCount > 0
-        ? "PUBLISHED"
-        : "FAILED";
+    failureCount === 0
+      ? sandboxSimulatedCount > 0
+        ? liveActivatedCount > 0
+          ? "PARTIALLY_ACTIVE"
+          : "SANDBOX_SIMULATED"
+        : "PUBLISHED"
+      : liveActivatedCount > 0
+        ? "PARTIALLY_PUBLISHED"
+        : sandboxSimulatedCount > 0
+          ? "SANDBOX_PARTIAL"
+          : liveFailureCount > 0
+            ? "FAILED"
+            : "SANDBOX_FAILED";
 
   const updated = await prisma.campaign.update({
     where: { id: campaign.id },
@@ -711,53 +802,16 @@ export async function emergencyPauseCampaign(params: {
   if (!campaign) {
     throw new AppError(404, "CAMPAIGN_NOT_FOUND", "Campaign not found");
   }
-
-  for (const cp of campaign.platforms) {
-    if (cp.platformCampaignRef) {
-      const adapter = getAdvertisingProvider(cp.provider as AdsProviderKey);
-      const token = decryptSecret(cp.advertisingAccount.encryptedAccessToken);
-      await adapter.pauseCampaign(
-        cp.platformCampaignRef.externalCampaignId,
-        token,
-        cp.advertisingAccount.isSandbox
-      );
-      await prisma.platformCampaignReference.update({
-        where: { id: cp.platformCampaignRef.id },
-        data: { platformStatus: "PAUSED", pausedAt: new Date() }
-      });
-    }
-    await prisma.campaignPlatform.update({
-      where: { id: cp.id },
-      data: { status: "PAUSED" }
-    });
+  const livePlatform = campaign.platforms.find(
+    (cp) => cp.advertisingAccount.isSandbox !== true
+  );
+  if (livePlatform) {
+    throw liveAdCampaignPauseUnavailable(livePlatform.provider);
   }
 
-  const paused = await prisma.campaign.update({
-    where: { id: campaign.id },
-    data: {
-      status: "EMERGENCY_PAUSED",
-      emergencyPausedAt: new Date(),
-      emergencyPauseReason: sanitizePlainText(params.reason, 300)
-    }
-  });
-
-  await recordAuditLog({
-    organizationId: params.organizationId,
-    actorUserId: params.actorUserId,
-    action: "CAMPAIGN_EMERGENCY_PAUSED",
-    entityType: "Campaign",
-    entityId: campaign.id,
-    severity: "CRITICAL",
-    metadata: { reason: params.reason }
-  });
-
-  await createNotification({
-    organizationId: params.organizationId,
-    type: "CAMPAIGN_ATTENTION",
-    title: `Emergency pause: ${campaign.name}`,
-    message: `Paid campaign "${campaign.name}" was immediately paused (${params.reason}).`,
-    actionUrl: "/dashboard/campaigns"
-  });
-
-  return paused;
+  throw new AppError(
+    409,
+    "SANDBOX_CAMPAIGN_NOT_ACTIVE",
+    "This campaign has no verified external platform campaign to pause. Sandbox outcomes are local simulations only."
+  );
 }

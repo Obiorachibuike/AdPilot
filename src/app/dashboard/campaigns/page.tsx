@@ -5,8 +5,7 @@ import {
   Megaphone,
   ShieldAlert,
   CheckSquare,
-  Play,
-  PauseOctagon
+  Play
 } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import { useAppUi } from "@/components/providers/app-providers";
@@ -21,6 +20,7 @@ interface AdAccountItem {
   provider: string;
   accountName: string;
   currency: string;
+  isSandbox: boolean;
 }
 
 interface CampaignRecord {
@@ -39,7 +39,7 @@ interface CampaignRecord {
     id: string;
     provider: string;
     status: string;
-    advertisingAccount: { accountName: string };
+    advertisingAccount: { accountName: string; isSandbox: boolean };
   }>;
 }
 
@@ -47,6 +47,7 @@ export default function CampaignsPage() {
   const { toast } = useAppUi();
   const [adAccounts, setAdAccounts] = useState<AdAccountItem[]>([]);
   const [campaigns, setCampaigns] = useState<CampaignRecord[]>([]);
+  const [sandboxEnabled, setSandboxEnabled] = useState(false);
 
   const [name, setName] = useState("");
   const [objective, setObjective] = useState("SALES");
@@ -55,15 +56,9 @@ export default function CampaignsPage() {
   const [interests, setInterests] = useState(
     "Skincare, E-commerce, Beauty & Wellness"
   );
-  const [adHeadline, setAdHeadline] = useState(
-    "Hydration Built for Humid Climates"
-  );
-  const [adPrimaryText, setAdPrimaryText] = useState(
-    "Discover cold-pressed Vitamin C & Marula skincare formulated for lasting daily radiance."
-  );
-  const [destinationUrl, setDestinationUrl] = useState(
-    "https://zuribotanical.example/shop"
-  );
+  const [adHeadline, setAdHeadline] = useState("");
+  const [adPrimaryText, setAdPrimaryText] = useState("");
+  const [destinationUrl, setDestinationUrl] = useState("");
   const [selectedAdAccountIds, setSelectedAdAccountIds] = useState<string[]>(
     []
   );
@@ -71,14 +66,19 @@ export default function CampaignsPage() {
 
   const loadAll = useCallback(async () => {
     const [pRes, cRes] = await Promise.all([
-      apiFetch<{ advertisingAccounts: AdAccountItem[] }>("/api/platforms").catch(
-        () => ({ advertisingAccounts: [] })
-      ),
+      apiFetch<{
+        advertisingAccounts: AdAccountItem[];
+        sandboxEnabled: boolean;
+      }>("/api/platforms").catch(() => ({
+        advertisingAccounts: [],
+        sandboxEnabled: false
+      })),
       apiFetch<{ campaigns: CampaignRecord[] }>("/api/campaigns").catch(() => ({
         campaigns: []
       }))
     ]);
     setAdAccounts(pRes.advertisingAccounts);
+    setSandboxEnabled(pRes.sandboxEnabled);
     if (pRes.advertisingAccounts[0] && selectedAdAccountIds.length === 0) {
       setSelectedAdAccountIds([pRes.advertisingAccounts[0].id]);
     }
@@ -131,9 +131,9 @@ export default function CampaignsPage() {
       });
       setName("");
       toast({
-        title: "Paid campaign created as Draft",
+        title: "Campaign plan saved as a draft",
         description:
-          "Step 1: Request Campaign Approval. Step 2: Confirm Final Publishing & Activate."
+          "Request approval before any activation. Sandbox accounts only simulate outcomes and do not create campaigns or spend."
       });
       await loadAll();
     } catch (err) {
@@ -180,16 +180,23 @@ export default function CampaignsPage() {
           campaignId
         })
       });
-      await apiFetch("/api/campaigns", {
+      const activation = await apiFetch<{
+        campaign: { status: string };
+      }>("/api/campaigns", {
         method: "PATCH",
         body: JSON.stringify({
           action: "ACTIVATE",
           campaignId
         })
       });
+      const sandboxSimulation = activation.campaign.status.startsWith("SANDBOX_");
       toast({
-        title: "Step 2 confirmed: Paid campaign live!",
-        description: "Provisioned across selected Advertising API accounts."
+        title: sandboxSimulation
+          ? "Sandbox campaign simulation complete"
+          : `Campaign activation result: ${activation.campaign.status}`,
+        description: sandboxSimulation
+          ? "No live campaign was created and no advertising spend occurred."
+          : "The status reflects the result returned by the configured advertising integration."
       });
       await loadAll();
     } catch (err) {
@@ -201,36 +208,11 @@ export default function CampaignsPage() {
     }
   }
 
-  async function emergencyPause(campaignId: string) {
-    try {
-      await apiFetch("/api/campaigns", {
-        method: "PATCH",
-        body: JSON.stringify({
-          action: "EMERGENCY_PAUSE",
-          campaignId,
-          reason: "Manual emergency spend halt from Campaigns dashboard"
-        })
-      });
-      toast({
-        title: "Emergency Pause Engaged",
-        description: "All remote paid ad delivery halted immediately.",
-        variant: "info"
-      });
-      await loadAll();
-    } catch (err) {
-      toast({
-        title: "Emergency pause error",
-        description: err instanceof Error ? err.message : "",
-        variant: "error"
-      });
-    }
-  }
-
   return (
     <div>
       <PageHeader
-        title="Paid Advertising Engine"
-        subtitle="Two-step spend protection (Campaign Approval + Final Activation Confirmation), organization budget caps, and instant emergency pause."
+        title="Paid Campaign Planning"
+        subtitle="Review campaign plans with approval controls and budget guardrails. Live ad-account activation is unavailable; sandbox runs are simulations with no external campaign or spend."
       />
 
       <div className="grid gap-6 lg:grid-cols-12">
@@ -276,7 +258,7 @@ export default function CampaignsPage() {
               </div>
               <div>
                 <label className="block text-xs font-medium">
-                  Daily Budget ($)
+                  Planned Daily Budget ($)
                 </label>
                 <input
                   type="number"
@@ -367,6 +349,7 @@ export default function CampaignsPage() {
                       }`}
                     >
                       {acc.provider}: {acc.accountName}
+                      {acc.isSandbox ? " · Sandbox (no spend)" : ""}
                     </button>
                   );
                 })}
@@ -386,7 +369,19 @@ export default function CampaignsPage() {
         <div className="lg:col-span-7 space-y-4">
           {campaigns.map((c) => {
             const budget = c.budgets?.[0]?.amount ?? 0;
-            const isLive = c.status === "PUBLISHED" || c.status === "ACTIVE";
+            const sandboxAccountOnly =
+              c.platforms.length > 0 &&
+              c.platforms.every(
+                (platform) => platform.advertisingAccount.isSandbox
+              );
+            const sandboxOnlyCampaign =
+              sandboxEnabled && sandboxAccountOnly;
+            const isLive = [
+              "PUBLISHED",
+              "ACTIVE",
+              "PARTIALLY_PUBLISHED",
+              "PARTIALLY_ACTIVE"
+            ].includes(c.status);
             return (
               <SurfaceCard key={c.id}>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -404,7 +399,7 @@ export default function CampaignsPage() {
                       {c.platforms
                         .map(
                           (p) =>
-                            `${p.provider} (${p.advertisingAccount.accountName})`
+                            `${p.provider} (${p.advertisingAccount.accountName}${p.advertisingAccount.isSandbox ? ", sandbox test · no spend" : ""})`
                         )
                         .join(", ")}
                     </p>
@@ -425,23 +420,23 @@ export default function CampaignsPage() {
                     {c.status === "APPROVED" && (
                       <button
                         type="button"
+                        disabled={!sandboxOnlyCampaign}
                         onClick={() => confirmAndLaunch(c.id)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <Play className="h-3.5 w-3.5" />
-                        2. Confirm & Launch Spend
+                        {sandboxOnlyCampaign
+                          ? "2. Confirm Sandbox Test (No Spend)"
+                          : sandboxAccountOnly
+                            ? "Sandbox Simulation Unavailable"
+                            : "Live Activation Unavailable"}
                       </button>
                     )}
 
                     {isLive && (
-                      <button
-                        type="button"
-                        onClick={() => emergencyPause(c.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-500 hover:bg-rose-500/25"
-                      >
-                        <PauseOctagon className="h-3.5 w-3.5" />
-                        Emergency Pause
-                      </button>
+                      <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 px-3 py-1.5 text-[11px] text-rose-600 dark:text-rose-300">
+                        Live pause unavailable. Verify or pause this campaign in the advertising platform directly.
+                      </div>
                     )}
                   </div>
                 </div>
@@ -449,7 +444,7 @@ export default function CampaignsPage() {
                 <div className="mt-3 rounded-lg border border-slate-200 dark:border-[#1E2634] bg-slate-50 dark:bg-[#0C1017] p-2.5 flex items-center gap-2 text-[11px] text-slate-500">
                   <ShieldAlert className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
                   <span>
-                    Two-Step Paid Spend Gate:{" "}
+                    Campaign Approval & Spend Safety:{" "}
                     {c.status === "APPROVED" || isLive
                       ? "Step 1 Approved"
                       : "Awaiting Step 1 Approval"}{" "}
@@ -461,6 +456,11 @@ export default function CampaignsPage() {
                       : "Step 2 Unconfirmed"}
                   </span>
                 </div>
+                {c.status.startsWith("SANDBOX_") && (
+                  <p className="mt-2 text-[11px] text-sky-600 dark:text-sky-300">
+                    Sandbox outcome only. No external campaign was created and no spend occurred.
+                  </p>
+                )}
               </SurfaceCard>
             );
           })}

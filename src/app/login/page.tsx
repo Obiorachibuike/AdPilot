@@ -62,7 +62,7 @@ export default function LoginPage() {
           Sign in to your workspace
         </h1>
         <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-          Create ads, publish across platforms, and manage approvals.
+          Create and review ads, prepare content, and manage approvals.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">

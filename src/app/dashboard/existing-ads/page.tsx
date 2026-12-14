@@ -30,6 +30,7 @@ interface SocialAccountItem {
   id: string;
   provider: string;
   accountName: string;
+  socialConnection?: { isSandbox: boolean; status: string } | null;
 }
 
 export default function ExistingAdsPage() {
@@ -37,6 +38,7 @@ export default function ExistingAdsPage() {
   const { toast } = useAppUi();
 
   const [accounts, setAccounts] = useState<SocialAccountItem[]>([]);
+  const [sandboxEnabled, setSandboxEnabled] = useState(false);
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [existingAssets, setExistingAssets] = useState<UploadedAsset[]>([]);
   const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
@@ -56,11 +58,27 @@ export default function ExistingAdsPage() {
 
   const [scheduleDateTime, setScheduleDateTime] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const selectedAccounts = accounts.filter((account) =>
+    selectedAccountIds.includes(account.id)
+  );
+  const canRunSandboxSimulation =
+    sandboxEnabled &&
+    selectedAccountIds.length > 0 &&
+    selectedAccounts.length === selectedAccountIds.length &&
+    selectedAccounts.every(
+      (account) =>
+        account.socialConnection?.isSandbox === true &&
+        account.socialConnection.status === "CONNECTED"
+    );
 
   useEffect(() => {
-    apiFetch<{ socialAccounts: SocialAccountItem[] }>("/api/platforms")
+    apiFetch<{
+      socialAccounts: SocialAccountItem[];
+      sandboxEnabled: boolean;
+    }>("/api/platforms")
       .then((r) => {
         setAccounts(r.socialAccounts);
+        setSandboxEnabled(r.sandboxEnabled);
         setSelectedAccountIds(r.socialAccounts.slice(0, 2).map((a) => a.id));
       })
       .catch(() => {});
@@ -181,6 +199,15 @@ export default function ExistingAdsPage() {
       });
       return;
     }
+    if (mode !== "DRAFT" && !canRunSandboxSimulation) {
+      toast({
+        title: "Live publishing and scheduling unavailable",
+        description:
+          "Only enabled, connected sandbox destinations can run here. Save the ad as a draft until live provider integrations are verified.",
+        variant: "error"
+      });
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -233,10 +260,14 @@ export default function ExistingAdsPage() {
             `/api/posts/${created.post.id}/publish`,
             { method: "POST" }
           );
+          const sandboxResult = pub.post.status.startsWith("SANDBOX_");
           toast({
-            title: `Published (${pub.post.status})`,
-            description:
-              "Delivered directly using your uploaded creative without mandatory AI."
+            title: sandboxResult
+              ? "Sandbox simulation complete"
+              : `Delivery result: ${pub.post.status}`,
+            description: sandboxResult
+              ? "This was a local sandbox simulation. No content was sent to an external platform."
+              : "The connected platform reported a delivery result for your uploaded creative."
           });
           router.push("/dashboard/published");
         } catch (pubErr) {
@@ -286,9 +317,9 @@ export default function ExistingAdsPage() {
             })
           });
           toast({
-            title: "Scheduled in UTC queue",
+            title: "Sandbox simulation scheduled in UTC",
             description:
-              "Persistent pg-boss worker will publish at the scheduled time."
+              "The background worker will run a one-time local simulation. No content will be sent to an external platform."
           });
           router.push("/dashboard/calendar");
         } catch (schedErr) {
@@ -328,8 +359,8 @@ export default function ExistingAdsPage() {
   return (
     <div>
       <PageHeader
-        title="Upload & Publish Existing Ads"
-        subtitle="Already have finished images, videos, or copy? Upload and publish or schedule directly — AI is 100% optional."
+        title="Upload Existing Ads"
+        subtitle="Upload finished images, videos, or copy and save a draft without mandatory AI. One-time UTC sandbox schedules are available only for enabled test accounts; live publishing and scheduling are blocked."
       />
 
       <div className="grid gap-6 lg:grid-cols-12">
@@ -454,7 +485,7 @@ export default function ExistingAdsPage() {
               required
               value={originalCaption}
               onChange={(e) => setOriginalCaption(e.target.value)}
-              placeholder="Paste your finished ad caption here. AdPilot will publish it verbatim unless you explicitly enable optional AI polish."
+              placeholder="Paste your finished ad caption here. AdPilot keeps your copy unchanged unless you explicitly enable optional AI polish."
               className="mt-1 w-full rounded-lg border border-slate-300 dark:border-[#242E3E] bg-slate-50 dark:bg-[#0C1017] px-3 py-2 text-xs leading-relaxed"
             />
           </div>
@@ -505,7 +536,7 @@ export default function ExistingAdsPage() {
                   Optional AI Enhancement (Non-Destructive)
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  Skip completely to publish verbatim, or generate an optional
+                  Keep the original copy, or request an optional
                   channel-tuned variation.
                 </p>
               </div>
@@ -544,7 +575,10 @@ export default function ExistingAdsPage() {
 
           <div>
             <p className="text-xs font-semibold mb-2">
-              3. Destination Social Accounts
+              3. Select Destination Accounts
+            </p>
+            <p className="mb-2 text-[11px] text-slate-500">
+              Sandbox destinations simulate results locally and never send posts to social networks.
             </p>
             <div className="flex flex-wrap gap-2">
               {accounts.map((acc) => {
@@ -567,6 +601,7 @@ export default function ExistingAdsPage() {
                     }`}
                   >
                     {acc.provider}: {acc.accountName}
+                    {acc.socialConnection?.isSandbox ? " · Sandbox test" : ""}
                   </button>
                 );
               })}
@@ -577,12 +612,16 @@ export default function ExistingAdsPage() {
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || !canRunSandboxSimulation}
                 onClick={() => handlePublishOrSchedule("PUBLISH_NOW")}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
-                Publish Existing Ad Now (No AI Required)
+                {canRunSandboxSimulation
+                  ? "Run Sandbox Simulation (No Delivery)"
+                  : sandboxEnabled
+                    ? "Live Publishing Unavailable"
+                    : "Sandbox Simulation Unavailable"}
               </button>
               <button
                 type="button"
@@ -603,12 +642,16 @@ export default function ExistingAdsPage() {
               />
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || !canRunSandboxSimulation}
                 onClick={() => handlePublishOrSchedule("SCHEDULE")}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/20"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <CalendarClock className="h-3.5 w-3.5" />
-                Schedule for Later
+                {canRunSandboxSimulation
+                  ? "Schedule One-Time Sandbox Test"
+                  : sandboxEnabled
+                    ? "Live Scheduling Unavailable"
+                    : "Sandbox Simulation Unavailable"}
               </button>
             </div>
           </div>

@@ -34,7 +34,10 @@ export async function GET(req: Request) {
                 id: true,
                 accountName: true,
                 provider: true,
-                handle: true
+                handle: true,
+                socialConnection: {
+                  select: { isSandbox: true, status: true }
+                }
               }
             },
             platformPostRef: true

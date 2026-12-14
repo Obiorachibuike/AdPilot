@@ -11,14 +11,13 @@ const AssistantSchema = z.object({
 export async function POST(req: Request) {
   try {
     const body = AssistantSchema.parse(await req.json());
-    const { organizationId, auth } = await resolveAuthorizedOrgRequest(
+    const { organizationId } = await resolveAuthorizedOrgRequest(
       req,
       "EDITOR"
     );
 
     const response = await runMarketingAssistantTurn({
       organizationId,
-      userId: auth.user.id,
       message: body.message
     });
 

@@ -80,7 +80,13 @@ export interface ScheduleResult {
 
 export interface PostStatus {
   externalPostId: string;
-  status: "PUBLISHED" | "SCHEDULED" | "PROCESSING" | "DELETED" | "FAILED";
+  status:
+    | "PUBLISHED"
+    | "SCHEDULED"
+    | "PROCESSING"
+    | "DELETED"
+    | "FAILED"
+    | "SANDBOX_SIMULATED";
   checkedAt: Date;
 }
 
