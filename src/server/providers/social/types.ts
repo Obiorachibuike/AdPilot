@@ -6,9 +6,7 @@ import type {
 export interface ConnectionResult {
   provider: SocialProviderKey;
   connected: boolean;
-  authorizationUrl?: string;
   oauthState?: string;
-  codeVerifier?: string;
   isSandbox: boolean;
   message: string;
 }
@@ -82,7 +80,13 @@ export interface ScheduleResult {
 
 export interface PostStatus {
   externalPostId: string;
-  status: "PUBLISHED" | "SCHEDULED" | "PROCESSING" | "DELETED" | "FAILED";
+  status:
+    | "PUBLISHED"
+    | "SCHEDULED"
+    | "PROCESSING"
+    | "DELETED"
+    | "FAILED"
+    | "SANDBOX_SIMULATED";
   checkedAt: Date;
 }
 

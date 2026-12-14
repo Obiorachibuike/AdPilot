@@ -13,6 +13,7 @@ import {
 } from "@/server/providers/capabilities";
 import { getSocialPublishingProvider } from "@/server/providers/social/adapters";
 import { getAdvertisingProvider } from "@/server/providers/ads/adapters";
+import { isSandboxProviderSimulationEnabled } from "@/server/providers/integration-safety";
 import { encryptSecret } from "@/server/security/crypto";
 import { recordAuditLog } from "@/server/services/audit";
 
@@ -95,9 +96,7 @@ export async function GET(req: Request) {
       })),
       socialCapabilities,
       adsCapabilities,
-      sandboxEnabled:
-        process.env.NODE_ENV === "test" ||
-        process.env.ENABLE_SANDBOX_PROVIDERS === "true"
+      sandboxEnabled: isSandboxProviderSimulationEnabled()
     });
   } catch (err) {
     return handleApiError(err);

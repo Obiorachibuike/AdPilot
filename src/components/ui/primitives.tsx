@@ -25,6 +25,14 @@ export function StatusBadge({ status }: { status: string }) {
       "bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/25",
     PARTIALLY_PUBLISHED:
       "bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/25",
+    SANDBOX_SIMULATED:
+      "bg-sky-500/12 text-sky-600 dark:text-sky-300 border-sky-500/25",
+    SANDBOX_PARTIAL:
+      "bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/25",
+    SANDBOX_FAILED:
+      "bg-rose-500/12 text-rose-600 dark:text-rose-400 border-rose-500/25",
+    PARTIALLY_ACTIVE:
+      "bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/25",
     FAILED:
       "bg-rose-500/12 text-rose-600 dark:text-rose-400 border-rose-500/25",
     REJECTED:

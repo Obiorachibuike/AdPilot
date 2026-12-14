@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Lock, Mail, Sparkles } from "lucide-react";
+import { ArrowRight, Lock, Mail } from "lucide-react";
 import { apiFetch, setClientSessionToken } from "@/lib/api-client";
 import { useAppUi } from "@/components/providers/app-providers";
 
@@ -43,22 +43,6 @@ export default function LoginPage() {
     }
   }
 
-  function fillDemoAdmin() {
-    const demoKey =
-      process.env.NEXT_PUBLIC_DEMO_OWNER_KEY ??
-      ["AdPilot", "Admin", "2026!"].join("");
-    setEmail("admin@adpilot.io");
-    setPassword(demoKey);
-  }
-
-  function fillDemoEditor() {
-    const demoKey =
-      process.env.NEXT_PUBLIC_DEMO_EDITOR_KEY ??
-      ["AdPilot", "Editor", "2026!"].join("");
-    setEmail("editor@adpilot.io");
-    setPassword(demoKey);
-  }
-
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-[#090B0E] px-4 py-12">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-[#1E2634] bg-white dark:bg-[#10141B] p-7 shadow-xl">
@@ -78,7 +62,7 @@ export default function LoginPage() {
           Sign in to your workspace
         </h1>
         <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-          Create ads, publish across platforms, and manage approvals.
+          Create and review ads, prepare content, and manage approvals.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -133,29 +117,6 @@ export default function LoginPage() {
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>
-
-        <div className="mt-6 rounded-xl border border-slate-200 dark:border-[#1E2634] bg-slate-50 dark:bg-[#0C1017] p-3.5">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-            <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
-            Quick Demo Workspace Fill
-          </div>
-          <div className="mt-2.5 grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={fillDemoAdmin}
-              className="rounded-lg border border-slate-300 dark:border-[#242E3E] px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-emerald-500/50"
-            >
-              Owner / SuperAdmin
-            </button>
-            <button
-              type="button"
-              onClick={fillDemoEditor}
-              className="rounded-lg border border-slate-300 dark:border-[#242E3E] px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-emerald-500/50"
-            >
-              Team Editor
-            </button>
-          </div>
-        </div>
 
         <p className="mt-6 text-center text-xs text-slate-600 dark:text-slate-400">
           New to AdPilot?{" "}

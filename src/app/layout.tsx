@@ -3,9 +3,9 @@ import "./globals.css";
 import { AppProviders } from "@/components/providers/app-providers";
 
 export const metadata: Metadata = {
-  title: "AdPilot — Create ads. Post everywhere. Grow effortlessly.",
+  title: "AdPilot — Create ads. Prepare every channel.",
   description:
-    "AI-powered advertising creation, centralized multi-platform organic publishing, and paid campaign management SaaS."
+    "AI-assisted ad creation, channel-specific content preparation, campaign planning, and recorded analytics."
 };
 
 export default function RootLayout({

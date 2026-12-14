@@ -60,7 +60,7 @@ const BEGINNER_ACTIONS = [
     href: "/dashboard/create-ad",
     title: "Create Ad with AI",
     description:
-      "Turn a product name, URL, or offer into ready-to-publish copy, images, and video scripts.",
+      "Turn supplied product facts into grounded ad copy, banner assets, and video scripts for review.",
     icon: Sparkles,
     primary: true
   },
@@ -68,23 +68,23 @@ const BEGINNER_ACTIONS = [
     href: "/dashboard/existing-ads",
     title: "Upload Existing Ad",
     description:
-      "Upload your finished image or video and publish directly without mandatory AI changes.",
+      "Upload your finished image or video and prepare a draft without mandatory AI changes. Live publishing is unavailable until verified platform connections are implemented.",
     icon: UploadCloud,
     primary: false
   },
   {
     href: "/dashboard/calendar",
-    title: "Schedule Post",
+    title: "Schedule Sandbox Test",
     description:
-      "Pick target social accounts and queue posts on your visual Day, Week, or Month calendar.",
+      "Queue a one-time local simulation for enabled sandbox destinations. Live scheduling and recurring schedules are unavailable.",
     icon: CalendarClock,
     primary: false
   },
   {
     href: "/dashboard/campaigns",
-    title: "Launch Paid Campaign",
+    title: "Plan Paid Campaign",
     description:
-      "Configure Meta, TikTok, Google, or LinkedIn ads with budget caps and two-step approval.",
+      "Prepare a paid campaign draft with budget guardrails and two-step approval. Live activation is blocked; sandbox tests do not create campaigns or spend.",
     icon: Megaphone,
     primary: false
   }

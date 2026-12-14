@@ -83,6 +83,8 @@ describe("registration and authentication persistence", () => {
     expect(persistedUser?.passwordHash).not.toBe(password);
     expect(persistedUser?.passwordHash).toMatch(/^scrypt\$/);
     expect(verifyPassword(password, persistedUser!.passwordHash)).toBe(true);
+    expect(persistedUser?.systemRole).toBe("USER");
+    expect(persistedUser?.emailVerifiedAt).toBeNull();
     expect(persistedUser?.memberships).toHaveLength(1);
     expect(persistedUser?.sessions).toHaveLength(1);
     expect(

@@ -109,8 +109,8 @@ export async function ensureDefaultPlans(): Promise<void> {
       allowAgencyClients: false,
       trialDays: 0,
       features: [
-        "Upload & publish existing ads without AI",
-        "Up to 3 connected social accounts",
+        "Upload existing ads and prepare drafts without mandatory AI",
+        "Manage up to 3 social account records",
         "25 monthly AI credits (strictly capped)",
         "Visual content scheduling calendar"
       ]
@@ -134,10 +134,10 @@ export async function ensureDefaultPlans(): Promise<void> {
       allowAgencyClients: false,
       trialDays: 14,
       features: [
-        "One-click multi-platform publishing",
+        "Channel-specific creative adaptation and scheduling",
         "250 monthly AI credits",
         "Creative Studio image & video tools",
-        "Paid campaign launch & reporting"
+        "Paid campaign preparation and recorded reporting"
       ]
     },
     {
@@ -297,21 +297,9 @@ export async function registerUser(params: {
   );
   const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
+  // Public registration must never grant global administrator access. Initial
+  // super-admin provisioning is an explicit, database-authenticated operator task.
   const created = await prisma.$transaction(async (tx) => {
-    let existingAdminCount = await tx.user.count({
-      where: { systemRole: "SUPER_ADMIN" }
-    });
-
-    if (existingAdminCount === 0) {
-      // Serialize only first-admin bootstrapping, so parallel signups cannot
-      // both receive SUPER_ADMIN. PostgreSQL releases this lock at transaction end.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(1094996041, 1)`;
-      existingAdminCount = await tx.user.count({
-        where: { systemRole: "SUPER_ADMIN" }
-      });
-    }
-
-    const systemRole = existingAdminCount === 0 ? "SUPER_ADMIN" : "USER";
     const user = await tx.user
       .create({
         data: {
@@ -319,8 +307,7 @@ export async function registerUser(params: {
           passwordHash,
           fullName,
           timezone,
-          systemRole,
-          emailVerifiedAt: new Date(),
+          systemRole: "USER",
           lastLoginAt: new Date()
         }
       })

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { AppError } from "@/server/errors";
 import {
   ADS_CAPABILITY_REGISTRY,
   isProviderCredentialsConfigured,
@@ -19,18 +20,15 @@ import type {
   UploadedCreative
 } from "@/server/providers/ads/types";
 import { generatePkcePair } from "@/server/security/crypto";
-
-function isSandboxAllowed(): boolean {
-  return (
-    process.env.NODE_ENV === "test" ||
-    process.env.ENABLE_SANDBOX_PROVIDERS === "true"
-  );
-}
+import {
+  isSandboxProviderSimulationEnabled,
+  liveAdCampaignActivationUnavailable,
+  liveAdCampaignPauseUnavailable,
+  liveAdIntegrationUnavailable
+} from "@/server/providers/integration-safety";
 
 abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
   abstract readonly providerKey: AdsProviderKey;
-  protected abstract readonly oauthBaseUrl: string;
-  protected abstract readonly clientIdEnv: string;
 
   async getCapabilities(): Promise<PlatformCapabilities> {
     return ADS_CAPABILITY_REGISTRY[this.providerKey];
@@ -44,13 +42,13 @@ abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
     const pkce = generatePkcePair();
 
     if (params?.sandbox) {
-      if (!isSandboxAllowed()) {
+      if (!isSandboxProviderSimulationEnabled()) {
         return {
           provider: this.providerKey,
           connected: false,
           isSandbox: false,
           message:
-            "Sandbox ad accounts are disabled in production. Configure official Marketing API credentials."
+            "Sandbox ad accounts are disabled in production. Configure an approved live integration."
         };
       }
       return {
@@ -66,31 +64,18 @@ abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
       return {
         provider: this.providerKey,
         connected: false,
-        oauthState: pkce.state,
         isSandbox: false,
-        message: `Live ${cap.displayName} requires environment credentials: ${cap.requiredEnvVars.join(", ")}.`
+        message: `Live ${cap.displayName} account linking is unavailable until the required provider credentials and a verified OAuth flow are configured.`
       };
     }
 
-    const url = new URL(this.oauthBaseUrl);
-    url.searchParams.set("client_id", process.env[this.clientIdEnv] || "");
-    url.searchParams.set(
-      "redirect_uri",
-      params?.redirectUri ||
-        `${process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/api/platforms/ads/callback`
-    );
-    url.searchParams.set("response_type", "code");
-    url.searchParams.set("scope", cap.oauthScopes.join(" "));
-    url.searchParams.set("state", pkce.state);
-
-    return {
-      provider: this.providerKey,
-      connected: false,
-      authorizationUrl: url.toString(),
-      oauthState: pkce.state,
-      isSandbox: false,
-      message: `Redirect user to ${cap.displayName} authorization portal.`
-    };
+    throw new AppError({
+      statusCode: 503,
+      code: "OAUTH_CALLBACK_UNAVAILABLE",
+      message: `Live ${cap.displayName} account linking is unavailable because the server-side OAuth callback and token-exchange flow is not implemented.`,
+      resolution:
+        "Use the explicitly labelled non-production sandbox or wait until provider-specific callback handling is implemented and verified."
+    });
   }
 
   async getAccounts(
@@ -98,7 +83,14 @@ abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
     isSandbox?: boolean
   ): Promise<AdAccountInfo[]> {
     const cap = ADS_CAPABILITY_REGISTRY[this.providerKey];
-    if (isSandbox && isSandboxAllowed()) {
+    if (isSandbox) {
+      if (!isSandboxProviderSimulationEnabled()) {
+        throw new AppError(
+          503,
+          "SANDBOX_DISABLED_IN_PRODUCTION",
+          "Sandbox advertising-account discovery is disabled in this environment."
+        );
+      }
       const slug = this.providerKey.toLowerCase();
       return [
         {
@@ -109,12 +101,11 @@ abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
         }
       ];
     }
-    if (!accessToken) {
-      throw new Error(
-        `Missing OAuth token for ${cap.displayName} ad account discovery.`
-      );
-    }
-    return [];
+    void accessToken;
+    throw liveAdIntegrationUnavailable(
+      this.providerKey,
+      "live account discovery"
+    );
   }
 
   async validateCampaign(
@@ -164,20 +155,21 @@ abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
 
   async uploadCreative(
     asset: CreativeAssetInput,
-    accessToken: string,
+    _accessToken: string,
     isSandbox = false
   ): Promise<UploadedCreative> {
-    if (isSandbox && isSandboxAllowed()) {
-      return {
-        externalCreativeId: `sbx_cr_${this.providerKey.toLowerCase()}_${asset.id.slice(0, 10)}`,
-        provider: this.providerKey
-      };
+    if (!isSandbox) {
+      throw liveAdIntegrationUnavailable(this.providerKey, "creative upload");
     }
-    if (!accessToken) {
-      throw new Error(`Missing access token for ${this.providerKey} creative upload`);
+    if (!isSandboxProviderSimulationEnabled()) {
+      throw new AppError(
+        503,
+        "SANDBOX_DISABLED_IN_PRODUCTION",
+        "Sandbox creative simulation is disabled in this environment."
+      );
     }
     return {
-      externalCreativeId: `${this.providerKey.toLowerCase()}_cr_${asset.id}`,
+      externalCreativeId: `sbx_cr_${this.providerKey.toLowerCase()}_${asset.id.slice(0, 10)}`,
       provider: this.providerKey
     };
   }
@@ -185,6 +177,10 @@ abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
   async createCampaign(
     campaign: UnifiedCampaign
   ): Promise<CampaignPublishResult> {
+    if (!campaign.isSandbox) {
+      throw liveAdCampaignActivationUnavailable(this.providerKey);
+    }
+
     const validation = await this.validateCampaign(campaign);
     if (!validation.valid) {
       return {
@@ -196,7 +192,7 @@ abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
     }
 
     if (campaign.isSandbox) {
-      if (!isSandboxAllowed()) {
+      if (!isSandboxProviderSimulationEnabled()) {
         return {
           success: false,
           provider: this.providerKey,
@@ -224,7 +220,7 @@ abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
       };
     }
 
-    return this.createCampaignLive(campaign);
+    throw liveAdCampaignActivationUnavailable(this.providerKey);
   }
 
   protected abstract createCampaignLive(
@@ -234,42 +230,76 @@ abstract class BaseAdvertisingAdapter implements AdvertisingProvider {
   async pauseCampaign(
     _id: string,
     _accessToken?: string,
-    _isSandbox?: boolean
+    isSandbox = false
   ): Promise<void> {
-    return;
+    if (isSandbox) {
+      throw new AppError(
+        409,
+        "SANDBOX_AD_CAMPAIGN_ACTION_UNAVAILABLE",
+        "A sandbox campaign is a local simulation and has no external state to pause."
+      );
+    }
+    throw liveAdCampaignPauseUnavailable(this.providerKey);
   }
 
   async resumeCampaign(
     _id: string,
     _accessToken?: string,
-    _isSandbox?: boolean
+    isSandbox = false
   ): Promise<void> {
-    return;
+    if (isSandbox) {
+      throw new AppError(
+        409,
+        "SANDBOX_AD_CAMPAIGN_ACTION_UNAVAILABLE",
+        "A sandbox campaign is a local simulation and has no external state to resume."
+      );
+    }
+    throw liveAdIntegrationUnavailable(this.providerKey, "campaign resume");
   }
 
   async updateCampaign(
     _id: string,
     _changes: CampaignChanges,
     _accessToken?: string,
-    _isSandbox?: boolean
+    isSandbox = false
   ): Promise<void> {
-    return;
+    if (isSandbox) {
+      throw new AppError(
+        409,
+        "SANDBOX_AD_CAMPAIGN_ACTION_UNAVAILABLE",
+        "A sandbox campaign is a local simulation and has no external state to update."
+      );
+    }
+    throw liveAdIntegrationUnavailable(this.providerKey, "campaign update");
   }
 
-  async getInsights(_query: InsightsQuery): Promise<NormalizedInsights[]> {
-    // Never invent metrics when API does not return data
-    return [];
+  async getInsights(query: InsightsQuery): Promise<NormalizedInsights[]> {
+    if (query.isSandbox && isSandboxProviderSimulationEnabled()) return [];
+    if (query.isSandbox) {
+      throw new AppError(
+        503,
+        "SANDBOX_DISABLED_IN_PRODUCTION",
+        "Sandbox advertising insights are disabled in this environment."
+      );
+    }
+    throw liveAdIntegrationUnavailable(this.providerKey, "campaign insights");
   }
 
-  async disconnect(_accessToken?: string, _isSandbox?: boolean): Promise<void> {
-    return;
+  async disconnect(_accessToken?: string, isSandbox = false): Promise<void> {
+    if (isSandbox && isSandboxProviderSimulationEnabled()) return;
+    if (isSandbox) {
+      throw new AppError(
+        503,
+        "SANDBOX_DISABLED_IN_PRODUCTION",
+        "Sandbox advertising disconnect simulation is disabled in this environment."
+      );
+    }
+    throw liveAdIntegrationUnavailable(this.providerKey, "disconnect");
   }
 }
 
 class MetaAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "META_ADS" as const;
-  protected readonly oauthBaseUrl = "https://www.facebook.com/v21.0/dialog/oauth";
-  protected readonly clientIdEnv = "META_ADS_APP_ID";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign
@@ -315,9 +345,6 @@ class MetaAdsAdapter extends BaseAdvertisingAdapter {
 
 class TikTokAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "TIKTOK_ADS" as const;
-  protected readonly oauthBaseUrl =
-    "https://business-api.tiktok.com/portal/auth";
-  protected readonly clientIdEnv = "TIKTOK_ADS_APP_ID";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign
@@ -362,9 +389,6 @@ class TikTokAdsAdapter extends BaseAdvertisingAdapter {
 
 class GoogleAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "GOOGLE_ADS" as const;
-  protected readonly oauthBaseUrl =
-    "https://accounts.google.com/o/oauth2/v2/auth";
-  protected readonly clientIdEnv = "GOOGLE_CLIENT_ID";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign
@@ -419,9 +443,6 @@ class GoogleAdsAdapter extends BaseAdvertisingAdapter {
 
 class LinkedInAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "LINKEDIN_ADS" as const;
-  protected readonly oauthBaseUrl =
-    "https://www.linkedin.com/oauth/v2/authorization";
-  protected readonly clientIdEnv = "LINKEDIN_ADS_CLIENT_ID";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign
@@ -458,8 +479,6 @@ class LinkedInAdsAdapter extends BaseAdvertisingAdapter {
 
 class XAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "X_ADS" as const;
-  protected readonly oauthBaseUrl = "https://twitter.com/i/oauth2/authorize";
-  protected readonly clientIdEnv = "X_ADS_CONSUMER_KEY";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign
@@ -499,8 +518,6 @@ class XAdsAdapter extends BaseAdvertisingAdapter {
 
 class PinterestAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "PINTEREST_ADS" as const;
-  protected readonly oauthBaseUrl = "https://www.pinterest.com/oauth/";
-  protected readonly clientIdEnv = "PINTEREST_ADS_APP_ID";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign
@@ -545,9 +562,6 @@ class PinterestAdsAdapter extends BaseAdvertisingAdapter {
 
 class SnapchatAdsAdapter extends BaseAdvertisingAdapter {
   readonly providerKey = "SNAPCHAT_ADS" as const;
-  protected readonly oauthBaseUrl =
-    "https://accounts.snapchat.com/login/oauth2/authorize";
-  protected readonly clientIdEnv = "SNAPCHAT_ADS_CLIENT_ID";
 
   protected override async createCampaignLive(
     campaign: UnifiedCampaign

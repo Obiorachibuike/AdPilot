@@ -1,10 +1,20 @@
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/server/db/client";
-import { AppError } from "@/server/errors";
+import {
+  AppError,
+  ErrorCodeRegistry,
+  StructuredLogger
+} from "@/server/errors";
 import {
   SOCIAL_CAPABILITY_REGISTRY,
   type SocialProviderKey
 } from "@/server/providers/capabilities";
 import { getSocialPublishingProvider } from "@/server/providers/social/adapters";
+import {
+  isSandboxProviderSimulationEnabled,
+  liveSocialPublishingUnavailable,
+  sandboxProviderSimulationUnavailable
+} from "@/server/providers/integration-safety";
 import { computeContentHash, decryptSecret } from "@/server/security/crypto";
 import { sanitizePlainText } from "@/server/security/sanitize";
 import {
@@ -296,6 +306,7 @@ export async function updateOrganicContentPost(params: {
         landingPageUrl: nextLandingUrl,
         mediaAssetIds: nextMediaIds,
         contentHash: newHash,
+        ...(existing.status.startsWith("SANDBOX_") ? { status: "DRAFT" } : {}),
         aiUsed:
           existing.aiUsed || params.versionType === "AI_ENHANCED"
       }
@@ -313,7 +324,8 @@ export async function updateOrganicContentPost(params: {
               nextCaption.length > maxLen
                 ? `${nextCaption.slice(0, maxLen - 1)}…`
                 : nextCaption,
-            adaptedHeadline: nextHeadline
+            adaptedHeadline: nextHeadline,
+            ...(p.status.startsWith("SANDBOX_") ? { status: "PENDING" } : {})
           }
         });
       }
@@ -357,14 +369,69 @@ export async function updateOrganicContentPost(params: {
   });
 }
 
+export async function assertOrganicPostSandboxPublishingAllowed(params: {
+  organizationId: string;
+  contentPostId: string;
+}) {
+  const approvedPost = await assertContentPostApprovedForPublish(params);
+  const { post } = approvedPost;
+
+  if (post.platforms.length === 0) {
+    throw new AppError(
+      400,
+      "NO_PLATFORMS_SELECTED",
+      "Select at least one destination before publishing or scheduling this post."
+    );
+  }
+
+  const hasCrossTenantDestination = post.platforms.some(
+    (target) =>
+      target.organizationId !== params.organizationId ||
+      target.socialAccount.organizationId !== params.organizationId ||
+      target.socialAccount.socialConnection.organizationId !==
+        params.organizationId
+  );
+  if (hasCrossTenantDestination) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "One or more selected destinations are not available in this organization."
+    );
+  }
+
+  const connectionNotReady = post.platforms.some(
+    (target) => target.socialAccount.socialConnection.status !== "CONNECTED"
+  );
+  if (connectionNotReady) {
+    throw new AppError(
+      409,
+      "SOCIAL_CONNECTION_NOT_READY",
+      "Reconnect the selected destination before publishing or scheduling."
+    );
+  }
+
+  const hasLiveDestination = post.platforms.some(
+    (target) => target.socialAccount.socialConnection.isSandbox !== true
+  );
+  if (hasLiveDestination) {
+    throw liveSocialPublishingUnavailable();
+  }
+  if (!isSandboxProviderSimulationEnabled()) {
+    throw sandboxProviderSimulationUnavailable();
+  }
+
+  return approvedPost;
+}
+
 export async function executeContentPostPublishing(params: {
   organizationId: string;
   contentPostId: string;
   idempotencyKey?: string;
   actorUserId?: string | null;
 }) {
-  // Independent server/worker verification of approval snapshot
-  const { post, liveHash } = await assertContentPostApprovedForPublish({
+  // Independent server/worker verification of approval and destination mode.
+  // Live adapters stay unreachable until their provider-specific flows are verified.
+  const { post, liveHash } = await assertOrganicPostSandboxPublishingAllowed({
     organizationId: params.organizationId,
     contentPostId: params.contentPostId
   });
@@ -377,7 +444,10 @@ export async function executeContentPostPublishing(params: {
     include: { results: true }
   });
 
-  if (existingJob && existingJob.status === "COMPLETED") {
+  if (
+    existingJob &&
+    ["COMPLETED", "SANDBOX_SIMULATED"].includes(existingJob.status)
+  ) {
     // Duplicate job guard: return cached completed result without re-executing
     const freshPost = await prisma.contentPost.findUniqueOrThrow({
       where: { id: post.id },
@@ -432,31 +502,72 @@ export async function executeContentPostPublishing(params: {
     : [];
 
   let successCount = 0;
+  let liveSuccessCount = 0;
+  let sandboxSuccessCount = 0;
   let failureCount = 0;
+  let liveFailureCount = 0;
+  let sandboxFailureCount = 0;
 
   for (let idx = 0; idx < post.platforms.length; idx++) {
     const target = post.platforms[idx];
+    const conn = target.socialAccount.socialConnection;
 
-    // Check if this platform ALREADY succeeded previously (never repeat successful publish!)
+    // Do not rerun destinations already delivered or sandbox-simulated.
     const existingRef = await prisma.platformPostReference.findUnique({
       where: { contentPostPlatformId: target.id }
     });
+    const existingMetadata = existingRef?.rawMetadata as
+      | { mode?: unknown }
+      | null;
+    const existingWasSandbox = Boolean(
+      existingRef &&
+        (conn.isSandbox ||
+          target.status === "SANDBOX_SIMULATED" ||
+          existingRef.platformStatus === "SANDBOX_SIMULATED" ||
+          existingMetadata?.mode === "sandbox" ||
+          existingRef.externalPostId.startsWith("sbx_")
+        )
+    );
 
-    if (existingRef && target.status === "PUBLISHED") {
+    if (existingRef) {
       successCount += 1;
-      await prisma.publishingResult.create({
-        data: {
-          organizationId: params.organizationId,
-          publishingJobId: job.id,
-          contentPostId: post.id,
-          contentPostPlatformId: target.id,
-          provider: target.provider,
-          accountId: target.socialAccountId,
-          status: "SKIPPED_ALREADY_PUBLISHED",
-          externalId: existingRef.externalPostId,
-          externalUrl: existingRef.externalUrl
-        }
-      });
+      if (existingWasSandbox) sandboxSuccessCount += 1;
+      else liveSuccessCount += 1;
+      await prisma.$transaction([
+        prisma.contentPostPlatform.update({
+          where: { id: target.id },
+          data: {
+            status: existingWasSandbox ? "SANDBOX_SIMULATED" : "PUBLISHED",
+            ...(existingWasSandbox ? { publishedAt: null } : {})
+          }
+        }),
+        prisma.platformPostReference.update({
+          where: { id: existingRef.id },
+          data: {
+            platformStatus: existingWasSandbox
+              ? "SANDBOX_SIMULATED"
+              : "PUBLISHED",
+            ...(existingWasSandbox
+              ? { externalUrl: null, publishedAt: null }
+              : {})
+          }
+        }),
+        prisma.publishingResult.create({
+          data: {
+            organizationId: params.organizationId,
+            publishingJobId: job.id,
+            contentPostId: post.id,
+            contentPostPlatformId: target.id,
+            provider: target.provider,
+            accountId: target.socialAccountId,
+            status: existingWasSandbox
+              ? "SKIPPED_ALREADY_SIMULATED"
+              : "SKIPPED_ALREADY_PUBLISHED",
+            externalId: existingRef.externalPostId,
+            externalUrl: existingWasSandbox ? null : existingRef.externalUrl
+          }
+        })
+      ]);
       continue;
     }
 
@@ -464,7 +575,6 @@ export async function executeContentPostPublishing(params: {
       const adapter = getSocialPublishingProvider(
         target.provider as SocialProviderKey
       );
-      const conn = target.socialAccount.socialConnection;
 
       if (conn.status === "REVOKED") {
         throw new Error(
@@ -512,22 +622,34 @@ export async function executeContentPostPublishing(params: {
       });
 
       if (result.success && result.externalPostId) {
-        successCount += 1;
+        // Destination mode comes only from the tenant-owned connection record;
+        // provider response metadata must never relabel a live destination.
+        const isSandboxResult = conn.isSandbox;
+        const successfulStatus = isSandboxResult
+          ? "SANDBOX_SIMULATED"
+          : "PUBLISHED";
+        const publicationTime = isSandboxResult
+          ? null
+          : result.publishedAt ?? new Date();
         await prisma.$transaction([
           prisma.contentPostPlatform.update({
             where: { id: target.id },
             data: {
-              status: "PUBLISHED",
+              status: successfulStatus,
               errorMessage: null,
-              publishedAt: result.publishedAt ?? new Date()
+              publishedAt: publicationTime
             }
           }),
           prisma.platformPostReference.upsert({
             where: { contentPostPlatformId: target.id },
             update: {
               externalPostId: result.externalPostId,
-              externalUrl: result.externalUrl ?? null,
-              platformStatus: "PUBLISHED"
+              externalUrl: isSandboxResult ? null : result.externalUrl ?? null,
+              platformStatus: successfulStatus,
+              publishedAt: publicationTime,
+              rawMetadata: (result.rawResponse ?? undefined) as
+                | Prisma.InputJsonValue
+                | undefined
             },
             create: {
               organizationId: params.organizationId,
@@ -536,8 +658,9 @@ export async function executeContentPostPublishing(params: {
               socialAccountId: target.socialAccountId,
               provider: target.provider,
               externalPostId: result.externalPostId,
-              externalUrl: result.externalUrl ?? null,
-              platformStatus: "PUBLISHED",
+              externalUrl: isSandboxResult ? null : result.externalUrl ?? null,
+              platformStatus: successfulStatus,
+              publishedAt: publicationTime,
               rawMetadata: (result.rawResponse ?? undefined) as
                 | Prisma.InputJsonValue
                 | undefined
@@ -551,24 +674,30 @@ export async function executeContentPostPublishing(params: {
               contentPostPlatformId: target.id,
               provider: target.provider,
               accountId: target.socialAccountId,
-              status: "SUCCESS",
+              status: isSandboxResult ? "SANDBOX_SIMULATED" : "SUCCESS",
               externalId: result.externalPostId,
-              externalUrl: result.externalUrl ?? null,
+              externalUrl: isSandboxResult ? null : result.externalUrl ?? null,
               responseSnapshot: (result.rawResponse ?? undefined) as
                 | Prisma.InputJsonValue
                 | undefined
             }
           })
         ]);
+        successCount += 1;
+        if (isSandboxResult) sandboxSuccessCount += 1;
+        else liveSuccessCount += 1;
       } else {
         failureCount += 1;
+        if (conn.isSandbox) sandboxFailureCount += 1;
+        else liveFailureCount += 1;
         const errMsg =
           result.errorMessage || `Publishing failed on ${target.provider}`;
+        const failureStatus = conn.isSandbox ? "SANDBOX_FAILED" : "FAILED";
         await prisma.$transaction([
           prisma.contentPostPlatform.update({
             where: { id: target.id },
             data: {
-              status: "FAILED",
+              status: failureStatus,
               errorMessage: errMsg
             }
           }),
@@ -580,8 +709,10 @@ export async function executeContentPostPublishing(params: {
               contentPostPlatformId: target.id,
               provider: target.provider,
               accountId: target.socialAccountId,
-              status: "FAILED",
-              errorCode: result.errorCode ?? "PUBLISH_FAILED",
+              status: failureStatus,
+              errorCode: conn.isSandbox
+                ? "SANDBOX_SIMULATION_FAILED"
+                : result.errorCode ?? "PUBLISH_FAILED",
               errorMessage: errMsg
             }
           })
@@ -589,13 +720,19 @@ export async function executeContentPostPublishing(params: {
       }
     } catch (err) {
       failureCount += 1;
-      const errMsg =
-        err instanceof Error ? err.message : "Unexpected provider error";
+      if (conn.isSandbox) sandboxFailureCount += 1;
+      else liveFailureCount += 1;
+      const failureStatus = conn.isSandbox ? "SANDBOX_FAILED" : "FAILED";
+      const errMsg = conn.isSandbox
+        ? "Sandbox simulation failed; no external platform delivery occurred."
+        : err instanceof Error
+          ? err.message
+          : "Unexpected provider error";
       await prisma.$transaction([
         prisma.contentPostPlatform.update({
           where: { id: target.id },
           data: {
-            status: "FAILED",
+            status: failureStatus,
             errorMessage: errMsg
           }
         }),
@@ -607,8 +744,10 @@ export async function executeContentPostPublishing(params: {
             contentPostPlatformId: target.id,
             provider: target.provider,
             accountId: target.socialAccountId,
-            status: "FAILED",
-            errorCode: "ADAPTER_EXCEPTION",
+            status: failureStatus,
+            errorCode: conn.isSandbox
+              ? "SANDBOX_SIMULATION_FAILED"
+              : "ADAPTER_EXCEPTION",
             errorMessage: errMsg
           }
         })
@@ -629,17 +768,31 @@ export async function executeContentPostPublishing(params: {
 
   const finalPostStatus =
     failureCount === 0
-      ? "PUBLISHED"
+      ? sandboxSuccessCount > 0
+        ? liveSuccessCount > 0
+          ? "PARTIALLY_PUBLISHED"
+          : "SANDBOX_SIMULATED"
+        : "PUBLISHED"
       : successCount > 0
-        ? "PARTIALLY_PUBLISHED"
-        : "FAILED";
+        ? liveSuccessCount > 0
+          ? "PARTIALLY_PUBLISHED"
+          : "SANDBOX_PARTIAL"
+        : liveFailureCount > 0
+          ? "FAILED"
+          : "SANDBOX_FAILED";
 
   const finalJobStatus =
     failureCount === 0
-      ? "COMPLETED"
+      ? sandboxSuccessCount > 0 && liveSuccessCount === 0
+        ? "SANDBOX_SIMULATED"
+        : "COMPLETED"
       : successCount > 0
-        ? "PARTIAL_FAILURE"
-        : "FAILED";
+        ? liveSuccessCount === 0 && liveFailureCount === 0
+          ? "SANDBOX_PARTIAL"
+          : "PARTIAL_FAILURE"
+        : liveFailureCount > 0
+          ? "FAILED"
+          : "SANDBOX_FAILED";
 
   const [updatedJob, updatedPost] = await prisma.$transaction([
     prisma.publishingJob.update({
@@ -650,7 +803,11 @@ export async function executeContentPostPublishing(params: {
         completedAt: new Date(),
         resultSummary: {
           successCount,
+          liveSuccessCount,
+          sandboxSuccessCount,
           failureCount,
+          liveFailureCount,
+          sandboxFailureCount,
           finalPostStatus
         }
       },
@@ -660,7 +817,7 @@ export async function executeContentPostPublishing(params: {
       where: { id: post.id },
       data: {
         status: finalPostStatus,
-        publishedAt: successCount > 0 ? new Date() : post.publishedAt
+        publishedAt: liveSuccessCount > 0 ? new Date() : post.publishedAt
       },
       include: {
         platforms: { include: { platformPostRef: true, socialAccount: true } }
@@ -668,29 +825,69 @@ export async function executeContentPostPublishing(params: {
     })
   ]);
 
+  const sandboxOnlyRun =
+    liveSuccessCount === 0 &&
+    liveFailureCount === 0 &&
+    sandboxSuccessCount + sandboxFailureCount > 0;
+  const notificationTitle =
+    finalPostStatus === "SANDBOX_SIMULATED"
+      ? `Sandbox simulation completed for "${post.title}"`
+      : finalPostStatus === "SANDBOX_PARTIAL"
+        ? `Sandbox test partially completed for "${post.title}"`
+        : finalPostStatus === "SANDBOX_FAILED"
+          ? `Sandbox test failed for "${post.title}"`
+          : finalPostStatus === "PUBLISHED"
+            ? `Published "${post.title}" across ${liveSuccessCount} platform(s)`
+            : finalPostStatus === "PARTIALLY_PUBLISHED"
+              ? `Partial delivery result for "${post.title}"`
+              : `Failed to publish "${post.title}"`;
+  const notificationMessage = sandboxOnlyRun
+    ? `${sandboxSuccessCount} sandbox destination(s) were simulated and ${sandboxFailureCount} sandbox simulation(s) failed. No content was sent to an external platform.`
+    : sandboxSuccessCount > 0
+      ? `${liveSuccessCount} live destination(s) delivered, ${sandboxSuccessCount} sandbox destination(s) simulated without external delivery, and ${failureCount} destination(s) failed.`
+      : failureCount > 0
+        ? `${liveSuccessCount} live destination(s) succeeded and were preserved; ${failureCount} destination(s) reported errors.`
+        : `${liveSuccessCount} destination(s) were delivered to connected platforms.`;
+  const notificationType =
+    finalPostStatus === "SANDBOX_SIMULATED"
+      ? "POST_SANDBOX_SIMULATED"
+      : finalPostStatus === "SANDBOX_PARTIAL"
+        ? "POST_SANDBOX_PARTIAL"
+        : finalPostStatus === "SANDBOX_FAILED"
+          ? "POST_SANDBOX_FAILED"
+          : failureCount > 0
+            ? "POST_FAILED"
+            : "POST_PUBLISHED";
+
   await createNotification({
     organizationId: params.organizationId,
     userId: params.actorUserId ?? post.createdById,
-    type: failureCount > 0 ? "POST_FAILED" : "POST_PUBLISHED",
-    title:
-      finalPostStatus === "PUBLISHED"
-        ? `Published "${post.title}" across ${successCount} platform(s)`
-        : finalPostStatus === "PARTIALLY_PUBLISHED"
-          ? `Partially published "${post.title}" (${successCount} succeeded, ${failureCount} failed)`
-          : `Failed to publish "${post.title}"`,
-    message:
-      failureCount > 0
-        ? `${successCount} destination(s) succeeded and were preserved; ${failureCount} destination(s) reported errors.`
-        : `All ${successCount} destination(s) published cleanly.`,
+    type: notificationType,
+    title: notificationTitle,
+    message: notificationMessage,
     actionUrl: "/dashboard/published"
   });
 
-  emitOrganizationEvent(params.organizationId, "post.published", {
-    contentPostId: post.id,
-    status: finalPostStatus,
-    successCount,
-    failureCount
-  });
+  const postEvent =
+    finalPostStatus === "SANDBOX_SIMULATED"
+      ? "post.sandbox_simulated"
+      : finalPostStatus === "SANDBOX_PARTIAL"
+        ? "post.sandbox_partial"
+        : finalPostStatus === "SANDBOX_FAILED"
+          ? "post.sandbox_failed"
+          : "post.published";
+  emitOrganizationEvent(
+    params.organizationId,
+    postEvent,
+    {
+      contentPostId: post.id,
+      status: finalPostStatus,
+      successCount,
+      liveSuccessCount,
+      sandboxSuccessCount,
+      failureCount
+    }
+  );
 
   return {
     deduplicated: false,
@@ -707,8 +904,9 @@ export async function scheduleOrganicContentPost(params: {
   timezone?: string;
   recurrenceRule?: string | null;
 }) {
-  // Verify approval BEFORE allowing post onto active publishing schedule
-  await assertContentPostApprovedForPublish({
+  // Verify approval and enforce sandbox-only delivery before an active
+  // background schedule or pg-boss job can be created.
+  await assertOrganicPostSandboxPublishingAllowed({
     organizationId: params.organizationId,
     contentPostId: params.contentPostId
   });
@@ -719,6 +917,14 @@ export async function scheduleOrganicContentPost(params: {
       400,
       "INVALID_SCHEDULE_TIMESTAMP",
       "Invalid ISO 8601 scheduling timestamp"
+    );
+  }
+
+  if (params.recurrenceRule) {
+    throw new AppError(
+      409,
+      "SANDBOX_RECURRENCE_UNAVAILABLE",
+      "Recurring live schedules are disabled; sandbox simulations are one-time only."
     );
   }
 
@@ -802,20 +1008,64 @@ export async function processDueScheduledPosts(now = new Date()): Promise<{
         actorUserId: sched.scheduledById
       });
 
-      const ok =
-        outcome.post.status === "PUBLISHED" ||
-        outcome.post.status === "PARTIALLY_PUBLISHED";
+      const postStatus = outcome.post.status;
+      const delivered =
+        postStatus === "PUBLISHED" || postStatus === "PARTIALLY_PUBLISHED";
+      const scheduleStatus =
+        postStatus === "SANDBOX_SIMULATED"
+          ? "SANDBOX_SIMULATED"
+          : postStatus === "SANDBOX_PARTIAL"
+            ? "SANDBOX_PARTIAL"
+            : postStatus === "SANDBOX_FAILED"
+              ? "SANDBOX_FAILED"
+              : postStatus === "PARTIALLY_PUBLISHED"
+                ? "PARTIALLY_PUBLISHED"
+                : postStatus === "PUBLISHED"
+                  ? "COMPLETED"
+                  : "FAILED";
+      const completed =
+        scheduleStatus === "COMPLETED" ||
+        scheduleStatus === "SANDBOX_SIMULATED";
+      const hasScheduleFailure = !completed;
+      const rawFailureCode = hasScheduleFailure
+        ? outcome.job.results.find((result) => result.errorCode)?.errorCode
+        : null;
+      const failureCode = rawFailureCode && ErrorCodeRegistry[rawFailureCode]
+        ? rawFailureCode
+        : hasScheduleFailure
+          ? "SCHEDULED_PUBLISH_FAILED"
+          : null;
+      const failureReferenceId = hasScheduleFailure ? randomUUID() : null;
+
+      if (hasScheduleFailure && failureCode && failureReferenceId) {
+        const definition = ErrorCodeRegistry[failureCode];
+        StructuredLogger.logError({
+          level: "error",
+          code: failureCode,
+          category: definition.category,
+          severity: definition.severity,
+          referenceId: failureReferenceId,
+          requestId: failureReferenceId,
+          correlationId: failureReferenceId,
+          operation: "scheduled-publishing.process",
+          statusCode: definition.status,
+          message: definition.message,
+          jobId: sched.id
+        });
+      }
 
       await prisma.publishingSchedule.update({
         where: { id: sched.id },
         data: {
-          status: ok ? "COMPLETED" : "FAILED",
-          executedAt: new Date()
+          status: scheduleStatus,
+          executedAt: new Date(),
+          lastErrorCode: failureCode,
+          errorReferenceId: failureReferenceId
         }
       });
 
-      // If recurring weekly, enqueue next slot
-      if (ok && sched.recurrenceRule === "WEEKLY") {
+      // Only real delivery creates a recurring slot; sandbox runs are isolated tests.
+      if (delivered && sched.recurrenceRule === "WEEKLY") {
         const nextUtc = new Date(
           sched.scheduledAt.getTime() + 7 * 24 * 60 * 60 * 1000
         );
@@ -832,15 +1082,43 @@ export async function processDueScheduledPosts(now = new Date()): Promise<{
         });
       }
 
-      if (ok) succeeded += 1;
+      if (completed) succeeded += 1;
       else failed += 1;
-    } catch {
+    } catch (error) {
       failed += 1;
+      const referenceId = randomUUID();
+      const appError = error instanceof AppError ? error : null;
+      const registeredCode =
+        appError && ErrorCodeRegistry[appError.code]
+          ? appError.code
+          : "SCHEDULED_PUBLISH_FAILED";
+      const definition = ErrorCodeRegistry[registeredCode];
+
+      StructuredLogger.logError({
+        level: "error",
+        code: registeredCode,
+        category: appError?.category ?? definition.category,
+        severity: appError?.severity ?? definition.severity,
+        referenceId,
+        requestId: referenceId,
+        correlationId: referenceId,
+        operation: "scheduled-publishing.process",
+        statusCode: appError?.statusCode ?? definition.status,
+        message: definition.message,
+        jobId: sched.id,
+        ...(appError?.provider ? { provider: appError.provider } : {}),
+        technical: {
+          errorType: error instanceof Error ? error.name : "UnknownError"
+        }
+      });
+
       await prisma.publishingSchedule.update({
         where: { id: sched.id },
         data: {
           status: "FAILED",
-          executedAt: new Date()
+          executedAt: new Date(),
+          lastErrorCode: registeredCode,
+          errorReferenceId: referenceId
         }
       });
     }

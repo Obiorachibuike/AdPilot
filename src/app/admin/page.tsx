@@ -75,14 +75,14 @@ export default function AdminDashboardPage() {
   const [forbidden, setForbidden] = useState(false);
 
   // Add/Edit AI Provider form
-  const [provSlug, setProvSlug] = useState("agnes");
-  const [provName, setProvName] = useState("Agnes AI Orchestrator");
+  const [provSlug, setProvSlug] = useState("custom-ai");
+  const [provName, setProvName] = useState("Custom AI Provider");
   const [provType, setProvType] = useState<
     "AGNES" | "OPENAI" | "HUGGINGFACE" | "OPENAI_COMPATIBLE"
-  >("AGNES");
-  const [provUrl, setProvUrl] = useState("https://api.agnes-ai.com/v1");
+  >("OPENAI_COMPATIBLE");
+  const [provUrl, setProvUrl] = useState("");
   const [provKey, setProvKey] = useState("");
-  const [provPrimary, setProvPrimary] = useState(true);
+  const [provPrimary, setProvPrimary] = useState(false);
 
   // Add AI Model form
   const [targetProviderId, setTargetProviderId] = useState("");
@@ -286,6 +286,9 @@ export default function AdminDashboardPage() {
                     <Cpu className="h-4 w-4 text-emerald-500" />
                     Configure AI Provider & Encrypted Key
                   </h2>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Add only an endpoint and model you have verified and are licensed to use. Saving marks the provider unverified until its endpoint test succeeds.
+                  </p>
                   <form
                     onSubmit={handleSaveProvider}
                     className="mt-3 space-y-2.5"
@@ -296,7 +299,7 @@ export default function AdminDashboardPage() {
                         required
                         value={provSlug}
                         onChange={(e) => setProvSlug(e.target.value)}
-                        placeholder="slug (e.g. agnes)"
+                        placeholder="slug (e.g. custom-ai)"
                         className="rounded-lg border border-slate-300 dark:border-[#242E3E] bg-slate-50 dark:bg-[#0C1017] px-3 py-1.5 text-xs font-mono"
                       />
                       <select
@@ -312,7 +315,7 @@ export default function AdminDashboardPage() {
                         }
                         className="rounded-lg border border-slate-300 dark:border-[#242E3E] bg-slate-50 dark:bg-[#0C1017] px-2.5 py-1.5 text-xs"
                       >
-                        <option value="AGNES">AGNES (Primary)</option>
+                        <option value="AGNES">AGNES (legacy protocol alias)</option>
                         <option value="OPENAI">OPENAI</option>
                         <option value="HUGGINGFACE">HUGGINGFACE</option>
                         <option value="OPENAI_COMPATIBLE">
@@ -349,7 +352,7 @@ export default function AdminDashboardPage() {
                         checked={provPrimary}
                         onChange={(e) => setProvPrimary(e.target.checked)}
                       />
-                      Set as Primary Orchestration Provider
+                      Set as Primary Provider
                     </label>
                     <button
                       type="submit"
@@ -404,7 +407,7 @@ export default function AdminDashboardPage() {
 
               <SurfaceCard className="lg:col-span-7 space-y-4">
                 <h2 className="text-sm font-semibold">
-                  Active AI Orchestration Registry (Priority Ordered)
+                  Configured AI Provider Registry (Priority Ordered)
                 </h2>
                 {data.aiProviders.map((prov) => (
                   <div

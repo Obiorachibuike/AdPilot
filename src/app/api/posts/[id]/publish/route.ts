@@ -3,7 +3,10 @@ import { z } from "zod";
 import { resolveAuthorizedOrgRequest } from "@/server/auth/request-org";
 import { handleApiError } from "@/server/errors";
 import { enqueuePersistentJob } from "@/server/queue/boss";
-import { executeContentPostPublishing } from "@/server/services/publishing";
+import {
+  assertOrganicPostSandboxPublishingAllowed,
+  executeContentPostPublishing
+} from "@/server/services/publishing";
 
 const PublishBodySchema = z
   .object({
@@ -26,6 +29,12 @@ export async function POST(
     const body = PublishBodySchema.parse(rawJson) || {};
 
     if (body.backgroundQueue) {
+      // Reject unapproved or live destinations before queueing. The worker
+      // repeats this check immediately before execution to prevent bypasses.
+      await assertOrganicPostSandboxPublishingAllowed({
+        organizationId,
+        contentPostId: id
+      });
       const singletonKey = body.idempotencyKey || `publish-bg:${id}`;
       const jobId = await enqueuePersistentJob({
         queue: "content-publishing",

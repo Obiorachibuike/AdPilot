@@ -1,6 +1,8 @@
 import "@/server/env";
 import { PgBoss } from "pg-boss";
 
+export const AI_GENERATION_JOB_EXPIRE_SECONDS = 900;
+
 export const ADPILOT_QUEUES = [
   "ai-generation",
   "creative-generation",
@@ -71,23 +73,31 @@ export async function enqueuePersistentJob<T extends object>(params: {
   startAfter?: Date;
 }): Promise<string | null> {
   const boss = await getPgBoss();
+  const options = {
+    singletonKey: params.singletonKey,
+    retryLimit: 3,
+    retryDelay: 5,
+    retryBackoff: true,
+    ...(params.queue === "ai-generation"
+      ? { expireInSeconds: AI_GENERATION_JOB_EXPIRE_SECONDS }
+      : {}),
+    ...(params.startAfter ? { startAfter: params.startAfter } : {})
+  };
+
+  if (params.queue === "ai-generation" && params.singletonKey) {
+    // Use pg-boss's upsert path for pending queue-level dedupe. The database job
+    // key and worker compare-and-set claim remain the authoritative safeguards.
+    const result = await boss.upsert(params.queue, params.payload, options);
+    return result.jobs[0] ?? null;
+  }
+
   if (params.startAfter) {
     return boss.sendAfter(
       params.queue,
       params.payload,
-      {
-        singletonKey: params.singletonKey,
-        retryLimit: 3,
-        retryDelay: 5,
-        retryBackoff: true
-      },
+      options,
       params.startAfter
     );
   }
-  return boss.send(params.queue, params.payload, {
-    singletonKey: params.singletonKey,
-    retryLimit: 3,
-    retryDelay: 5,
-    retryBackoff: true
-  });
+  return boss.send(params.queue, params.payload, options);
 }

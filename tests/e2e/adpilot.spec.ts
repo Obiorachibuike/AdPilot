@@ -8,7 +8,7 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
     await page.goto("/");
     await expect(
       page.getByRole("heading", {
-        name: /Create ads\. Post everywhere\./i
+        name: /Create ads\. Prepare every channel\./i
       })
     ).toBeVisible();
     await expect(page.getByText("Transparent Subscription Plans")).toBeVisible();
@@ -17,11 +17,16 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
     await expect(page).toHaveURL(/\/login/);
   });
 
-  test("Owner signs in, sees all 4 beginner actions, creates AI ad, uploads existing ad without AI, and opens Admin Console", async ({
+  test("Owner signs in, creates AI and draft ads, opens Admin, and sees truthful platform availability", async ({
     page
   }) => {
+    const seedOwnerKey = process.env.SEED_OWNER_KEY?.trim();
+    if (!seedOwnerKey) {
+      throw new Error("Set SEED_OWNER_KEY to run the seeded super-admin browser test.");
+    }
     await page.goto("/login");
-    await page.getByRole("button", { name: "Owner / SuperAdmin" }).click();
+    await page.getByLabel("Email address").fill("admin@adpilot.io");
+    await page.getByLabel("Password").fill(seedOwnerKey);
     await page.getByRole("button", { name: "Sign In" }).click();
 
     await expect(page).toHaveURL(/\/dashboard/);
@@ -34,10 +39,10 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
       page.getByRole("heading", { name: "Upload Existing Ad" })
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Schedule Post" })
+      page.getByRole("heading", { name: "Schedule Sandbox Test" })
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Launch Paid Campaign" })
+      page.getByRole("heading", { name: "Plan Paid Campaign" })
     ).toBeVisible();
 
     // 1. Test AI Ad Creation Engine + Side-by-Side Platform Adaptation
@@ -70,7 +75,7 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
     // 2. Test Existing Ad Upload WITHOUT AI Generation
     await page.getByRole("link", { name: "Existing Ads" }).click();
     await expect(
-      page.getByRole("heading", { name: "Upload & Publish Existing Ads" })
+      page.getByRole("heading", { name: "Upload Existing Ads" })
     ).toBeVisible();
 
     const pngBuffer = await sharp({
@@ -86,7 +91,7 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
 
     const uniqueStamp = Date.now();
     const uniqueFileName = `e2e-uploaded-banner-${uniqueStamp}.png`;
-    const uniqueCaption = `Authentic uploaded ad caption published without AI generation (${uniqueStamp}).`;
+    const uniqueCaption = `Authentic uploaded ad caption saved as a draft without AI generation (${uniqueStamp}).`;
 
     const fileInput = page.locator('input[type="file"]');
     await fileInput.setInputFiles({
@@ -121,12 +126,12 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
       page.getByText("Verified First-Party Attribution")
     ).toBeVisible();
 
-    // 4. Test Conversational Agnes AI Assistant slide-over
-    await page.getByRole("button", { name: "Agnes AI Assistant" }).click();
+    // 4. Test the workspace-backed Marketing Assistant slide-over
+    await page.getByRole("button", { name: "Marketing Assistant" }).click();
     await expect(
-      page.getByRole("heading", { name: "Agnes AI Marketing Assistant" })
+      page.getByRole("heading", { name: "AdPilot Marketing Assistant" })
     ).toBeVisible();
-    await page.getByPlaceholder("Ask Agnes AI...").fill("Analyze my campaign");
+    await page.getByPlaceholder("Ask about your workspace...").fill("Analyze my campaign");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(
       page.getByText("Analyze my campaign", { exact: true })
@@ -138,7 +143,18 @@ test.describe("AdPilot End-to-End Browser Journeys", () => {
       page.getByRole("heading", { name: "AdPilot Administrator Console" })
     ).toBeVisible();
     await expect(
-      page.getByText("Active AI Orchestration Registry (Priority Ordered)")
+      page.getByText("Configured AI Provider Registry (Priority Ordered)")
+    ).toBeVisible();
+
+    await page.goto("/dashboard/platforms");
+    await expect(
+      page.getByText(/Live OAuth account linking is unavailable/)
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /OAuth 2\.0 PKCE/ })
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: /Connect Dev Sandbox/ }).first()
     ).toBeVisible();
   });
 });

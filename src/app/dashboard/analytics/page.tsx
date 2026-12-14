@@ -129,7 +129,7 @@ export default function AnalyticsPage() {
     <div>
       <PageHeader
         title="Performance Analytics & AI Optimization"
-        subtitle="Strictly separated Organic Publishing vs Paid Advertising metrics, distinguishing platform-reported conversions from verified attribution."
+        subtitle="Separate organic and paid reporting views for recorded metrics. Source labels distinguish imported platform data from first-party attribution events; live provider feeds are not verified here."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -299,7 +299,7 @@ export default function AnalyticsPage() {
             <SurfaceCard className="border-emerald-500/40">
               <p className="text-xs font-semibold text-emerald-500 flex items-center gap-1">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                Verified First-Party Attribution
+                Recorded First-Party Attribution
               </p>
               <p className="mt-1 text-2xl font-bold font-mono">
                 $

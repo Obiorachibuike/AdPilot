@@ -28,7 +28,12 @@ export async function GET(req: Request) {
         platforms: {
           include: {
             advertisingAccount: {
-              select: { id: true, accountName: true, provider: true }
+              select: {
+                id: true,
+                accountName: true,
+                provider: true,
+                isSandbox: true
+              }
             },
             platformCampaignRef: true
           }

@@ -79,6 +79,7 @@ export async function ingestUploadedMedia(params: {
   workspaceId?: string | null;
   clientId?: string | null;
   brandId?: string | null;
+  generationJobId?: string | null;
   originalFileName: string;
   buffer: Buffer;
   parentAssetId?: string | null;
@@ -150,6 +151,7 @@ export async function ingestUploadedMedia(params: {
     data: {
       id: placeholderId,
       organizationId: params.organizationId,
+      generationJobId: params.generationJobId ?? null,
       workspaceId: params.workspaceId ?? null,
       clientId: params.clientId ?? null,
       brandId: params.brandId ?? null,
@@ -368,6 +370,7 @@ export async function renderStudioAdvertisementImage(params: {
   organizationId: string;
   userId?: string | null;
   brandId?: string | null;
+  generationJobId?: string | null;
   templateType:
     | "PRODUCT_SHOWCASE"
     | "PROMO_DISCOUNT"
@@ -383,6 +386,16 @@ export async function renderStudioAdvertisementImage(params: {
   secondaryColor?: string;
   productImageAssetId?: string | null;
 }) {
+  if (params.generationJobId) {
+    const existingAsset = await prisma.mediaAsset.findFirst({
+      where: {
+        generationJobId: params.generationJobId,
+        organizationId: params.organizationId
+      }
+    });
+    if (existingAsset) return existingAsset;
+  }
+
   const dims = ASPECT_DIMENSIONS[params.aspectRatio] ?? ASPECT_DIMENSIONS["1:1"];
   const primary = /^#[0-9a-fA-F]{6}$/.test(params.primaryColor || "")
     ? params.primaryColor!
@@ -458,6 +471,7 @@ export async function renderStudioAdvertisementImage(params: {
     organizationId: params.organizationId,
     uploadedById: params.userId ?? null,
     brandId: params.brandId ?? null,
+    generationJobId: params.generationJobId ?? null,
     originalFileName: `creative-${params.templateType.toLowerCase()}-${params.aspectRatio.replace(":", "x")}.png`,
     buffer: pngBuffer,
     isOriginal: true,

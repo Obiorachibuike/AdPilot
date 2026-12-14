@@ -6,8 +6,10 @@ import { AppError, ErrorDiagnosticsStore, handleApiError } from "@/server/errors
 import { validateEnvironment } from "@/server/env";
 import { ADPILOT_QUEUES } from "@/server/queue/boss";
 import { decryptSecret, encryptSecret } from "@/server/security/crypto";
+import { fetchSafeExternal } from "@/server/security/ssrf";
 import { verifyCsrfOrigin } from "@/server/security/sanitize";
 import { ensureDefaultAiRegistry } from "@/server/services/ai";
+import { buildAiProviderTestEndpoint } from "@/server/services/ai-provider-gateway";
 import { recordAuditLog } from "@/server/services/audit";
 import type { Prisma } from "@prisma/client";
 
@@ -267,9 +269,9 @@ export async function POST(req: Request) {
           priority: body.priority,
           fallbackProviderSlug: body.fallbackProviderSlug ?? null,
           capabilities: body.capabilities,
-          ...(encryptedApiKey
-            ? { encryptedApiKey, healthStatus: "HEALTHY" }
-            : {})
+          healthStatus: "UNVERIFIED",
+          lastTestedAt: null,
+          ...(encryptedApiKey ? { encryptedApiKey } : {})
         },
         create: {
           slug: body.slug.toLowerCase(),
@@ -282,7 +284,7 @@ export async function POST(req: Request) {
           priority: body.priority,
           fallbackProviderSlug: body.fallbackProviderSlug ?? null,
           capabilities: body.capabilities,
-          healthStatus: encryptedApiKey ? "HEALTHY" : "UNCONFIGURED"
+          healthStatus: encryptedApiKey ? "UNVERIFIED" : "UNCONFIGURED"
         }
       });
 
@@ -405,19 +407,27 @@ export async function POST(req: Request) {
       let statusNote = "";
 
       try {
-        const res = await fetch(`${provider.baseUrl.replace(/\/$/, "")}/models`, {
-          method: "GET",
-          headers: { Authorization: `Bearer ${key}` },
-          signal: AbortSignal.timeout(5000)
-        });
-        reachable = res.ok;
-        statusNote = res.ok
-          ? `Connected to ${provider.name} (HTTP ${res.status})`
-          : `${provider.name} returned HTTP ${res.status}`;
-      } catch (err) {
+        const testUrl = buildAiProviderTestEndpoint(
+          provider.providerType,
+          provider.baseUrl
+        );
+        const result = await fetchSafeExternal(
+          testUrl,
+          {
+            method: "GET",
+            headers: { Authorization: `Bearer ${key}` },
+            signal: AbortSignal.timeout(5000)
+          },
+          async (response) => ({ reachable: response.ok, status: response.status })
+        );
+        reachable = result.reachable;
+        statusNote = result.reachable
+          ? `Provider endpoint responded with HTTP ${result.status}; model generation compatibility is not confirmed.`
+          : `Provider endpoint returned HTTP ${result.status}. Verify its URL, credentials, and account status.`;
+      } catch {
         reachable = false;
         statusNote =
-          err instanceof Error ? err.message : "Network connection failed";
+          "Provider endpoint test failed. Verify its URL, credentials, and network availability.";
       }
 
       const healthStatus = reachable ? "HEALTHY" : "DEGRADED";

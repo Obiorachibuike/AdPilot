@@ -19,7 +19,10 @@ interface PostItem {
     id: string;
     provider: string;
     status: string;
-    socialAccount: { accountName: string };
+    socialAccount: {
+      accountName: string;
+      socialConnection?: { isSandbox: boolean; status: string } | null;
+    };
   }>;
   schedules: Array<{
     id: string;
@@ -27,19 +30,21 @@ interface PostItem {
     timezone: string;
     recurrenceRule?: string | null;
     status: string;
+    lastErrorCode?: string | null;
+    errorReferenceId?: string | null;
   }>;
 }
 
 export default function PublishingCalendarPage() {
   const { toast } = useAppUi();
   const [posts, setPosts] = useState<PostItem[]>([]);
+  const [sandboxEnabled, setSandboxEnabled] = useState(false);
   const [viewMode, setViewMode] = useState<"MONTH" | "WEEK" | "DAY">("WEEK");
   const [platformFilter, setPlatformFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
 
   const [selectedPostId, setSelectedPostId] = useState("");
   const [scheduleInput, setScheduleInput] = useState("");
-  const [recurrence, setRecurrence] = useState<"NONE" | "WEEKLY">("NONE");
 
   const userTimezone =
     typeof Intl !== "undefined"
@@ -47,10 +52,14 @@ export default function PublishingCalendarPage() {
       : "UTC";
 
   const loadPosts = useCallback(async () => {
-    const res = await apiFetch<{ posts: PostItem[] }>("/api/posts").catch(
-      () => ({ posts: [] })
-    );
+    const [res, platformState] = await Promise.all([
+      apiFetch<{ posts: PostItem[] }>("/api/posts").catch(() => ({ posts: [] })),
+      apiFetch<{ sandboxEnabled: boolean }>("/api/platforms").catch(() => ({
+        sandboxEnabled: false
+      }))
+    ]);
     setPosts(res.posts);
+    setSandboxEnabled(platformState.sandboxEnabled);
     if (res.posts[0] && !selectedPostId) {
       setSelectedPostId(res.posts[0].id);
     }
@@ -60,9 +69,30 @@ export default function PublishingCalendarPage() {
     loadPosts();
   }, [loadPosts]);
 
+  const selectedPost = posts.find((post) => post.id === selectedPostId);
+  const canScheduleSelectedPost = Boolean(
+    sandboxEnabled &&
+      selectedPost &&
+      selectedPost.platforms.length > 0 &&
+      selectedPost.platforms.every(
+        (platform) =>
+          platform.socialAccount.socialConnection?.isSandbox === true &&
+          platform.socialAccount.socialConnection.status === "CONNECTED"
+      )
+  );
+
   async function handleScheduleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedPostId || !scheduleInput) return;
+    if (!canScheduleSelectedPost) {
+      toast({
+        title: "Live scheduling unavailable",
+        description:
+          "Only enabled, connected sandbox destinations can be scheduled here. Sandbox runs are one-time simulations and do not publish externally.",
+        variant: "error"
+      });
+      return;
+    }
     try {
       const utcIso = new Date(scheduleInput).toISOString();
       await apiFetch(`/api/posts/${selectedPostId}/schedule`, {
@@ -70,12 +100,12 @@ export default function PublishingCalendarPage() {
         body: JSON.stringify({
           scheduledAt: utcIso,
           timezone: userTimezone,
-          recurrenceRule: recurrence
+          recurrenceRule: "NONE"
         })
       });
       toast({
-        title: "Scheduled in UTC",
-        description: `Displayed in ${userTimezone}. Background worker will execute automatically.`
+        title: "Sandbox simulation scheduled in UTC",
+        description: `Displayed in ${userTimezone}. The worker will run a one-time local simulation; no content will be sent externally.`
       });
       await loadPosts();
     } catch (err) {
@@ -135,7 +165,7 @@ export default function PublishingCalendarPage() {
     <div>
       <PageHeader
         title="Publishing Calendar"
-        subtitle={`Stored in UTC · Displayed in your local timezone (${userTimezone}) · Executed by persistent pg-boss worker`}
+        subtitle={`Sandbox-only, one-time simulations · Stored in UTC · Displayed in ${userTimezone} · Processed by the persistent worker`}
         actions={
           <div className="flex rounded-lg border border-slate-300 dark:border-[#242E3E] p-0.5">
             {(["DAY", "WEEK", "MONTH"] as const).map((m) => (
@@ -189,26 +219,17 @@ export default function PublishingCalendarPage() {
                 className="mt-1 w-full rounded-lg border border-slate-300 dark:border-[#242E3E] bg-slate-50 dark:bg-[#0C1017] px-3 py-2 text-xs"
               />
             </div>
-            <div>
-              <label className="block text-xs font-medium">
-                Recurring Content Plan
-              </label>
-              <select
-                value={recurrence}
-                onChange={(e) =>
-                  setRecurrence(e.target.value as "NONE" | "WEEKLY")
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 dark:border-[#242E3E] bg-slate-50 dark:bg-[#0C1017] px-3 py-2 text-xs"
-              >
-                <option value="NONE">One-time publish</option>
-                <option value="WEEKLY">Repeat Weekly</option>
-              </select>
-            </div>
+            <p className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-2 text-[11px] text-sky-700 dark:text-sky-300">
+              One-time sandbox simulation only. Recurring schedules and live dispatch are disabled.
+            </p>
             <button
               type="submit"
-              className="w-full rounded-lg bg-emerald-500 py-2.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+              disabled={!canScheduleSelectedPost}
+              className="w-full rounded-lg bg-emerald-500 py-2.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Save UTC Schedule
+              {canScheduleSelectedPost
+                ? "Schedule One-Time Sandbox Test"
+                : "Live Scheduling Unavailable"}
             </button>
           </form>
         </SurfaceCard>
@@ -239,7 +260,13 @@ export default function PublishingCalendarPage() {
               >
                 <option value="ALL">All Statuses</option>
                 <option value="ACTIVE">Active</option>
+                <option value="EXECUTING">Executing</option>
                 <option value="COMPLETED">Completed</option>
+                <option value="PARTIALLY_PUBLISHED">Partially published</option>
+                <option value="SANDBOX_SIMULATED">Sandbox simulated</option>
+                <option value="SANDBOX_PARTIAL">Sandbox partial</option>
+                <option value="SANDBOX_FAILED">Sandbox failed</option>
+                <option value="FAILED">Failed / blocked</option>
                 <option value="CANCELLED">Cancelled</option>
               </select>
             </div>
@@ -280,6 +307,19 @@ export default function PublishingCalendarPage() {
                         UTC: {schedule.scheduledAt} · Channels:{" "}
                         {post.platforms.map((p) => p.provider).join(", ")}
                       </p>
+                      {schedule.status.startsWith("SANDBOX_") && (
+                        <p className="mt-1 text-[11px] text-sky-600 dark:text-sky-300">
+                          Local simulation only; no external platform delivery occurred.
+                        </p>
+                      )}
+                      {schedule.lastErrorCode && (
+                        <p className="mt-1 text-[11px] text-rose-500">
+                          {schedule.lastErrorCode}
+                          {schedule.errorReferenceId
+                            ? ` · Reference ${schedule.errorReferenceId}`
+                            : ""}
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       <StatusBadge status={schedule.status} />

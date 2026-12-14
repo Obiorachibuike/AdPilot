@@ -58,7 +58,7 @@ describe("Security, Cryptography & SSRF Hardening", () => {
 
     for (const bad of blockedUrls) {
       await expect(
-        validateSafeExternalUrl(bad, { skipDnsLookup: true })
+        validateSafeExternalUrl(bad)
       ).rejects.toThrow();
     }
   });

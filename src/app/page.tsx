@@ -21,30 +21,30 @@ const CORE_WORKFLOWS = [
   {
     icon: Sparkles,
     badge: "Priority 1",
-    title: "Create Ads with AI",
+      title: "Create Ads with AI",
     description:
-      "Start from a product name, website URL, photo, or plain instruction. Agnes AI generates grounded headlines, copy, hooks, image creatives, and video storyboards."
+      "Start with a product name, description, optional website URL, user-supplied offer, or instruction. AdPilot queues grounded ad packages and renders optional Sharp-based banners; configured remote providers are attributed only when their output passes validation, otherwise a deterministic template fallback is clearly labeled."
   },
   {
     icon: UploadCloud,
     badge: "Priority 2",
-    title: "Upload & Publish Existing Ads",
+    title: "Prepare Existing Ads",
     description:
-      "Already designed your image or video? Upload JPG, PNG, WebP, MP4, or MOV and publish directly without mandatory AI generation — original assets always preserved."
+      "Already designed your image or video? Upload JPG, PNG, WebP, MP4, or MOV and prepare a draft without mandatory AI generation; original assets stay preserved. Live platform publishing is unavailable until verified account linking is implemented."
   },
   {
     icon: Layers,
     badge: "Priority 3 & 4",
-    title: "One-Click Multi-Platform & Calendar",
+    title: "Channel Adaptation & Calendar",
     description:
-      "Adapt aspect ratios and captions per destination, validate platform limits upfront, publish independently across channels, or schedule persistently in UTC."
+      "Prepare channel-specific captions and aspect ratios, review capability notes, and run one-time UTC sandbox schedules. Live social delivery and scheduling remain blocked until integrations are implemented and verified."
   },
   {
     icon: Megaphone,
     badge: "Priority 7 & 8",
-    title: "Paid Campaigns & Verified Analytics",
+    title: "Campaign Planning & Recorded Analytics",
     description:
-      "Manage Meta, TikTok, Google/YouTube, LinkedIn, X, Pinterest, and Snapchat campaigns with two-step approval gates, emergency pause, and separated organic/paid reporting."
+      "Prepare paid campaign plans with approval controls and separate organic/paid reporting views. Sandbox outcomes are local simulations; live activation, pause, and provider-reported analytics are unavailable until verified integrations are implemented."
   }
 ];
 
@@ -53,10 +53,10 @@ const PLANS = [
     name: "Free",
     price: "$0",
     period: "/mo",
-    desc: "Individuals testing organic publishing & basic AI copy.",
+    desc: "Individuals exploring ad creation and content preparation.",
     features: [
-      "Upload & publish existing ads without AI",
-      "Up to 3 social accounts",
+      "Upload existing ads without mandatory AI generation",
+      "Manage up to 3 social account records",
       "25 monthly AI credits",
       "Visual scheduling calendar"
     ]
@@ -65,12 +65,12 @@ const PLANS = [
     name: "Starter",
     price: "$29",
     period: "/mo",
-    desc: "Small businesses & creators growing across channels.",
+    desc: "Small businesses preparing content for multiple channels.",
     features: [
-      "Up to 8 social & 3 ad accounts",
+      "Manage up to 8 social and 3 ad account records",
       "250 monthly AI credits",
-      "Sharp & FFmpeg Creative Studio",
-      "One-click multi-platform publishing"
+      "Sharp & FFmpeg Creative Studio tools",
+      "Channel-specific creative adaptation and scheduling"
     ]
   },
   {
@@ -80,7 +80,7 @@ const PLANS = [
     highlight: true,
     desc: "Growing e-commerce & marketing teams.",
     features: [
-      "Up to 25 social & 10 ad accounts",
+      "Manage up to 25 social and 10 ad account records",
       "1,000 monthly AI credits",
       "Immutable approval snapshots",
       "CSV & PDF analytics exports"
@@ -92,10 +92,10 @@ const PLANS = [
     period: "/mo",
     desc: "Multi-client workspaces, isolated brands & client approvals.",
     features: [
-      "100 social & 40 ad accounts",
+      "Manage up to 100 social and 40 ad account records",
       "4,000 monthly AI credits",
       "Dedicated client workspaces",
-      "Paystack, Flutterwave & Stripe billing"
+      "Multi-client workspaces and approval controls"
     ]
   }
 ];
@@ -114,7 +114,7 @@ export default function LandingPage() {
             <div>
               <span className="text-base font-bold tracking-tight">AdPilot</span>
               <span className="ml-2 hidden rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400 sm:inline">
-                AI Ads & Publishing
+                AI Ad Creation & Content Prep
               </span>
             </div>
           </div>
@@ -153,17 +153,17 @@ export default function LandingPage() {
           <div className="max-w-3xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Approval-gated AI Ad Creation, Organic Publishing & Paid Campaigns
+              Approval-Gated Ad Creation, Content Preparation & Campaign Workflows
             </div>
             <h1 className="mt-5 text-4xl font-bold tracking-tight sm:text-5xl lg:text-6xl">
-              Create ads. Post everywhere.{" "}
-              <span className="text-emerald-500">Grow effortlessly.</span>
+              Create ads. Prepare every channel.{" "}
+              <span className="text-emerald-500">Review with confidence.</span>
             </h1>
             <p className="mt-5 text-base leading-relaxed text-slate-600 dark:text-slate-400 sm:text-lg">
-              Build new advertisements from scratch with Agnes AI, or upload
-              finished creatives you already own and publish across Instagram,
-              Facebook Pages, TikTok, YouTube Shorts, LinkedIn, X, and Pinterest
-              from one calm, beginner-friendly workspace.
+              Create grounded ad packages with AdPilot&apos;s asynchronous workflow,
+              or prepare your own finished creatives. Remote generation requires an
+              explicitly tested provider. Live social publishing and paid-platform
+              connections are unavailable until platform access is implemented and verified.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3.5">
@@ -178,7 +178,7 @@ export default function LandingPage() {
                 href="/login"
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-300 dark:border-[#1E2634] bg-white dark:bg-[#10141B] px-5 py-3 text-sm font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#161C26] transition-colors"
               >
-                Explore Demo Studio
+                  Sign In to Your Workspace
               </Link>
             </div>
           </div>
@@ -219,8 +219,9 @@ export default function LandingPage() {
                 </h3>
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
                   Schedules are stored in UTC, rendered in your configured time
-                  zone, and dispatched by a dedicated background worker even
-                  when your browser is closed.
+                  zone, and processed by a dedicated background worker even
+                  when your browser is closed. Live delivery requires a verified
+                  platform connection and is currently unavailable.
                 </p>
               </div>
               <div className="rounded-xl border border-slate-200 dark:border-[#1E2634] bg-slate-50 dark:bg-[#10141B] p-6">
@@ -240,9 +241,9 @@ export default function LandingPage() {
                   Honest Capabilities & Attribution
                 </h3>
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                  Organic publishing and paid advertising use distinct official
-                  API adapters, independent per-platform execution, and clearly
-                  separated platform vs verified attribution analytics.
+                  Organic post preparation and paid campaign workflows remain
+                  separate. Reporting views distinguish recorded organic and paid
+                  data; provider-reported results depend on verified integrations.
                 </p>
               </div>
             </div>
@@ -255,8 +256,8 @@ export default function LandingPage() {
               Transparent Subscription Plans
             </h2>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-              Paystack, Flutterwave, and Stripe supported. Subscription billing
-              is strictly separated from your advertising media spend.
+              Subscription availability depends on configured payment credentials.
+              Subscription billing is separate from your advertising media spend.
             </p>
           </div>
 
@@ -318,7 +319,7 @@ export default function LandingPage() {
       </main>
 
       <footer className="border-t border-slate-200 dark:border-[#1E2634] py-8 text-center text-xs text-slate-500">
-        AdPilot — Production AI Advertising & Multi-Platform Publishing Platform.
+        AdPilot — AI-assisted ad creation and campaign planning workspace.
       </footer>
     </div>
   );

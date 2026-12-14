@@ -31,10 +31,15 @@ interface PostRecord {
     provider: string;
     status: string;
     errorMessage?: string | null;
-    socialAccount: { accountName: string };
+    socialAccount: {
+      accountName: string;
+      socialConnection?: { isSandbox: boolean; status: string } | null;
+    };
     platformPostRef?: {
       externalPostId: string;
-      publishedUrl?: string | null;
+      externalUrl?: string | null;
+      platformStatus?: string;
+      rawMetadata?: { mode?: string } | null;
     } | null;
   }>;
 }
@@ -42,15 +47,20 @@ interface PostRecord {
 export default function PublishedContentPage() {
   const { toast } = useAppUi();
   const [posts, setPosts] = useState<PostRecord[]>([]);
+  const [sandboxEnabled, setSandboxEnabled] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingCaption, setEditingCaption] = useState("");
   const [workingId, setWorkingId] = useState<string | null>(null);
 
   const loadPosts = useCallback(async () => {
-    const res = await apiFetch<{ posts: PostRecord[] }>("/api/posts").catch(
-      () => ({ posts: [] })
-    );
+    const [res, platformState] = await Promise.all([
+      apiFetch<{ posts: PostRecord[] }>("/api/posts").catch(() => ({ posts: [] })),
+      apiFetch<{ sandboxEnabled: boolean }>("/api/platforms").catch(() => ({
+        sandboxEnabled: false
+      }))
+    ]);
     setPosts(res.posts);
+    setSandboxEnabled(platformState.sandboxEnabled);
   }, []);
 
   useEffect(() => {
@@ -88,18 +98,31 @@ export default function PublishedContentPage() {
     try {
       const res = await apiFetch<{
         post: { status: string };
-        results: Array<{ provider: string; status: string }>;
+        job: { results: Array<{ provider: string; status: string }> };
       }>(`/api/posts/${postId}/publish`, { method: "POST" });
 
-      const failedCount = (res.results || []).filter(
-        (r) => r.status === "FAILED"
+      const results = res.job?.results ?? [];
+      const failedCount = results.filter((r) => r.status.endsWith("FAILED")).length;
+      const sandboxCount = results.filter((r) =>
+        ["SANDBOX_SIMULATED", "SKIPPED_ALREADY_SIMULATED"].includes(r.status)
       ).length;
+      const sandboxFailureCount = results.filter(
+        (r) => r.status === "SANDBOX_FAILED"
+      ).length;
+      const liveSuccessCount = results.filter((r) =>
+        ["SUCCESS", "SKIPPED_ALREADY_PUBLISHED"].includes(r.status)
+      ).length;
+      const isSandboxOutcome = res.post.status.startsWith("SANDBOX_");
       toast({
-        title: `Publish result: ${res.post.status}`,
+        title: isSandboxOutcome
+          ? `Sandbox result: ${res.post.status.replace(/_/g, " ")}`
+          : `Delivery result: ${res.post.status}`,
         description:
-          failedCount > 0
-            ? `${failedCount} channel(s) failed independently; succeeded channels were preserved.`
-            : "All selected channels published cleanly."
+          isSandboxOutcome
+            ? `${sandboxCount} destination(s) simulated, ${sandboxFailureCount} simulation(s) failed. No content was sent to an external platform.`
+            : failedCount > 0
+              ? `${liveSuccessCount} live destination(s) succeeded and ${failedCount} destination(s) reported errors.`
+              : "The result distinguishes external delivery from sandbox simulation."
       });
       await loadPosts();
     } catch (err) {
@@ -165,15 +188,23 @@ export default function PublishedContentPage() {
   return (
     <div>
       <PageHeader
-        title="Published Content & Drafts"
-        subtitle="Independent per-platform publishing states, immutable version history, and retry without duplicating succeeded posts."
+        title="Content Hub"
+        subtitle="Review drafts and per-channel outcomes. Sandbox simulations are labeled and never sent to external platforms; live publishing is currently unavailable."
       />
 
       <div className="space-y-4">
         {posts.map((post) => {
           const latestVersion =
             post.versions?.[post.versions.length - 1]?.versionNumber || 1;
-
+          const allSandboxDestinations =
+            post.platforms.length > 0 &&
+            post.platforms.every(
+              (platform) =>
+                platform.socialAccount.socialConnection?.isSandbox === true &&
+                platform.socialAccount.socialConnection.status === "CONNECTED"
+            );
+          const canRunSandboxSimulation =
+            sandboxEnabled && allSandboxDestinations;
           return (
             <SurfaceCard key={post.id}>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -241,7 +272,8 @@ export default function PublishedContentPage() {
                     Duplicate
                   </button>
                   {post.status !== "APPROVED" &&
-                    post.status !== "PUBLISHED" && (
+                    post.status !== "PUBLISHED" &&
+                    post.status !== "SANDBOX_SIMULATED" && (
                       <button
                         type="button"
                         disabled={workingId === post.id}
@@ -252,19 +284,30 @@ export default function PublishedContentPage() {
                         Request Approval
                       </button>
                     )}
-                  {post.status !== "PUBLISHED" && (
-                    <button
-                      type="button"
-                      disabled={workingId === post.id}
+                  {post.status !== "PUBLISHED" &&
+                    post.status !== "SANDBOX_SIMULATED" && (
+                      <button
+                        type="button"
+                      disabled={workingId === post.id || !canRunSandboxSimulation}
                       onClick={() => handlePublishNow(post.id)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
-                    >
-                      <Send className="h-3.5 w-3.5" />
-                      {post.status === "PARTIALLY_PUBLISHED"
-                        ? "Retry Failed Channels"
-                        : "Publish Now"}
-                    </button>
-                  )}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        {post.status === "PARTIALLY_PUBLISHED" ||
+                        post.status === "SANDBOX_PARTIAL" ||
+                        post.status === "SANDBOX_FAILED"
+                          ? canRunSandboxSimulation
+                            ? "Retry Sandbox Test"
+                            : sandboxEnabled
+                              ? "Live Publishing Unavailable"
+                              : "Sandbox Simulation Unavailable"
+                          : canRunSandboxSimulation
+                            ? "Run Sandbox Simulation"
+                            : sandboxEnabled
+                              ? "Live Publishing Unavailable"
+                              : "Sandbox Simulation Unavailable"}
+                      </button>
+                    )}
                 </div>
               </div>
 
@@ -284,9 +327,15 @@ export default function PublishedContentPage() {
                           {plat.errorMessage}
                         </p>
                       )}
-                      {plat.platformPostRef?.publishedUrl && (
+                      {plat.status.startsWith("SANDBOX_") && (
+                        <p className="mt-0.5 text-[11px] text-sky-600 dark:text-sky-300">
+                          No external platform delivery occurred.
+                        </p>
+                      )}
+                      {plat.status === "PUBLISHED" &&
+                        plat.platformPostRef?.externalUrl && (
                         <a
-                          href={plat.platformPostRef.publishedUrl}
+                          href={plat.platformPostRef.externalUrl}
                           target="_blank"
                           rel="noreferrer"
                           className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-emerald-500 hover:underline"
